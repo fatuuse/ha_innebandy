@@ -2,25 +2,41 @@
   "config": {
     "step": {
       "user": {
-        "title": "What do you want to monitor?",
-        "data": { "monitor_type": "Type" }
+        "title": "Select type",
+        "data": { "type": "Type" }
       },
-      "venue": {
-        "title": "Add venue",
-        "description": "Enter the venue ID from stats.innebandy.se\nExample: Ingarö Sporthall → **{example}**\n({url})",
-        "data": { "venue_id": "Venue ID" }
+      "search": {
+        "title": "Search",
+        "description": "Enter the name of the venue or team.",
+        "data": { "search_text": "Search text" }
       },
-      "team": {
-        "title": "Add team",
-        "description": "Enter the team ID from stats.innebandy.se\nExample: Ingarö IF P2015 → **{example}**\n({url})",
-        "data": { "team_id": "Team ID", "season_id": "Season ID" }
-      },
-      "confirm": {
-        "title": "Confirm",
-        "description": "Do you want to monitor **{name}**?\n{extra}"
+      "pick": {
+        "title": "Select",
+        "data": { "choice": "Choice" }
       }
     },
-    "error": { "cannot_connect": "Could not fetch data. Check the ID and try again." },
-    "abort": { "already_configured": "Already added." }
+    "error": {
+      "cannot_connect": "Could not connect. Check ID and network.",
+      "search_failed": "Search failed. Please try again.",
+      "no_results": "No results. Try a different search term.",
+      "empty_search": "Enter a search term.",
+      "invalid_choice": "Invalid choice."
+    },
+    "abort": {
+      "already_configured": "Already configured."
+    }
+  },
+  "issues": {
+    "object_not_found": {
+      "title": "Can't find {name}",
+      "description": "The Innebandy API can no longer find \"{name}\". The venue or team may have been renamed or removed in Ibis. Remove and re-add the integration to search again."
+    }
+  },
+  "entity": {
+    "calendar": {
+      "kalender": {
+        "name": "Calendar"
+      }
+    }
   }
 }
