@@ -1,189 +1,136 @@
-"""Config Flow för Innebandy – hall eller lag."""
+"""Config flow: välj typ → sök på namn → välj bland träffar."""
 from __future__ import annotations
+
 import logging
-from typing import Any
 
+import aiohttp
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant import config_entries
 
-from .api import IbisApiClient
+from .api import IbisApiClient, IbisApiError
+from .auth import IbisAuth
 from .const import (
-    CONF_MONITOR_TYPE,
-    CONF_SEASON_ID,
-    CONF_TEAM_ID,
-    CONF_TEAM_NAME,
-    CONF_VENUE_ID,
-    CONF_VENUE_NAME,
+    CONF_OBJECT_ID,
+    CONF_OBJECT_NAME,
+    CONF_TYPE,
     CURRENT_SEASON_ID,
     DOMAIN,
-    MONITOR_TYPE_TEAM,
-    MONITOR_TYPE_VENUE,
+    ObjectType,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Config Flow: välj typ → ange ID → bekräfta."""
+async def _build_client() -> tuple[aiohttp.ClientSession, IbisApiClient]:
+    session = aiohttp.ClientSession()
+    return session, IbisApiClient(session, IbisAuth(session))
+
+
+class InnebandyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Tre steg: typ, sökning, val bland sökträffar."""
 
     VERSION = 1
 
     def __init__(self) -> None:
-        self._monitor_type: str         = MONITOR_TYPE_VENUE
-        self._venue_data: dict | None   = None
-        self._venue_id: int | None      = None
-        self._team_data: dict | None    = None
-        self._team_id: int | None       = None
+        self._object_type: ObjectType | None = None
+        self._results: list[dict[str, str | int]] = []
 
-    # ── Steg 1: Välj typ ──────────────────────────────────────────
     async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+        self, user_input: dict[str, str] | None = None
+    ) -> config_entries.ConfigFlowResult:
         if user_input is not None:
-            self._monitor_type = user_input[CONF_MONITOR_TYPE]
-            if self._monitor_type == MONITOR_TYPE_TEAM:
-                return await self.async_step_team()
-            return await self.async_step_venue()
-
+            self._object_type = ObjectType(user_input[CONF_TYPE])
+            return await self.async_step_search()
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({
-                vol.Required(CONF_MONITOR_TYPE, default=MONITOR_TYPE_VENUE): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[
-                            {"value": MONITOR_TYPE_VENUE, "label": "🏟️ Hall (alla matcher i hallen)"},
-                            {"value": MONITOR_TYPE_TEAM,  "label": "👕 Lag (ett lags matcher)"},
-                        ],
-                        mode=SelectSelectorMode.LIST,
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_TYPE): vol.In(
+                        {ObjectType.VENUE: "Hall", ObjectType.TEAM: "Lag"}
                     )
-                ),
-            }),
+                }
+            ),
         )
 
-    # ── Steg 2a: Ange hall-ID ─────────────────────────────────────
-    async def async_step_venue(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_search(
+        self, user_input: dict[str, str] | None = None
+    ) -> config_entries.ConfigFlowResult:
         errors: dict[str, str] = {}
-
         if user_input is not None:
-            venue_id = user_input[CONF_VENUE_ID]
-            await self.async_set_unique_id(f"venue_{venue_id}")
-            self._abort_if_unique_id_configured()
-            try:
-                client = IbisApiClient(async_get_clientsession(self.hass))
-                self._venue_data = await client.async_get_venue(venue_id)
-                self._venue_id = venue_id
-                return await self.async_step_confirm()
-            except Exception:
-                errors[CONF_VENUE_ID] = "cannot_connect"
+            search_text = user_input.get("search_text", "").strip()
+            if not search_text:
+                errors["search_text"] = "empty_search"
+            else:
+                session, client = await _build_client()
+                try:
+                    if self._object_type is ObjectType.VENUE:
+                        self._results = await client.search_venues(search_text)
+                    else:
+                        self._results = await client.search_teams(search_text)
+                except IbisApiError as err:
+                    _LOGGER.debug("Sökning misslyckades HTTP %d", err.status)
+                    errors["base"] = "search_failed"
+                finally:
+                    await session.close()
+
+                if not errors and not self._results:
+                    errors["search_text"] = "no_results"
+                if not errors:
+                    return await self.async_step_pick()
 
         return self.async_show_form(
-            step_id="venue",
-            data_schema=vol.Schema({vol.Required(CONF_VENUE_ID): vol.Coerce(int)}),
+            step_id="search",
+            data_schema=vol.Schema({vol.Required("search_text"): str}),
             errors=errors,
-            description_placeholders={
-                "example": "1254",
-                "url": "stats.innebandy.se/sasong/44/anlaggning/1254",
-            },
         )
 
-    # ── Steg 2b: Ange lag-ID ──────────────────────────────────────
-    async def async_step_team(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_pick(
+        self, user_input: dict[str, str] | None = None
+    ) -> config_entries.ConfigFlowResult:
         errors: dict[str, str] = {}
+        choices = {
+            str(r["ObjectID"]): str(r.get("Name", r["ObjectID"]))
+            for r in self._results
+            if r.get("ObjectID")
+        }
 
         if user_input is not None:
-            team_id = user_input[CONF_TEAM_ID]
-            season_id = user_input.get(CONF_SEASON_ID, CURRENT_SEASON_ID)
-            await self.async_set_unique_id(f"team_{team_id}_{season_id}")
-            self._abort_if_unique_id_configured()
-            try:
-                client = IbisApiClient(async_get_clientsession(self.hass))
-                self._team_data = await client.async_get_team(team_id, season_id)
-                self._team_id = team_id
-                return await self.async_step_confirm()
-            except Exception:
-                errors[CONF_TEAM_ID] = "cannot_connect"
+            chosen_id = int(user_input["choice"])
+            name = choices.get(str(chosen_id))
+            if name is None:
+                errors["base"] = "invalid_choice"
+            else:
+                session, client = await _build_client()
+                try:
+                    if self._object_type is ObjectType.VENUE:
+                        validated = await client.validate_venue(chosen_id)
+                    else:
+                        validated = await client.validate_team(
+                            CURRENT_SEASON_ID, chosen_id
+                        )
+                except IbisApiError as err:
+                    _LOGGER.debug("Validering misslyckades HTTP %d", err.status)
+                    validated = None
+                finally:
+                    await session.close()
+
+                if validated is None:
+                    errors["base"] = "cannot_connect"
+                else:
+                    assert self._object_type is not None
+                    await self.async_set_unique_id(f"{self._object_type}_{chosen_id}")
+                    self._abort_if_unique_id_configured()
+                    return self.async_create_entry(
+                        title=name,
+                        data={
+                            CONF_TYPE: self._object_type,
+                            CONF_OBJECT_ID: chosen_id,
+                            CONF_OBJECT_NAME: name,
+                        },
+                    )
 
         return self.async_show_form(
-            step_id="team",
-            data_schema=vol.Schema({
-                vol.Required(CONF_TEAM_ID): vol.Coerce(int),
-                vol.Optional(CONF_SEASON_ID, default=CURRENT_SEASON_ID): vol.Coerce(int),
-            }),
+            step_id="pick",
+            data_schema=vol.Schema({vol.Required("choice"): vol.In(choices)}),
             errors=errors,
-            description_placeholders={
-                "example": "123976",
-                "url": "stats.innebandy.se/sasong/44/lag/123976",
-            },
-        )
-
-    # ── Steg 3: Bekräfta ──────────────────────────────────────────
-    async def async_step_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        if user_input is not None:
-            if self._monitor_type == MONITOR_TYPE_TEAM:
-                return self._create_team_entry()
-            return self._create_venue_entry()
-
-        if self._monitor_type == MONITOR_TYPE_TEAM:
-            assert self._team_data is not None
-            td = self._team_data
-            name = (
-                td.get("TeamName") or td.get("Name") or f"Lag {self._team_id}"
-            ).strip()
-            placeholders = {
-                "name":    name,
-                "team_id": str(self._team_id),
-                "extra":   td.get("CompetitionName", ""),
-            }
-        else:
-            assert self._venue_data is not None
-            vd = self._venue_data
-            name = vd.get("Name", "").strip()
-            placeholders = {
-                "name":    name,
-                "team_id": "",
-                "extra":   f"{vd.get('Address','')}, {vd.get('City','')}",
-            }
-
-        return self.async_show_form(
-            step_id="confirm",
-            data_schema=vol.Schema({}),
-            description_placeholders=placeholders,
-        )
-
-    def _create_venue_entry(self) -> ConfigFlowResult:
-        assert self._venue_data is not None
-        vd = self._venue_data
-        name = vd.get("Name", "").strip()
-        city = vd.get("City", "")
-        return self.async_create_entry(
-            title=f"🏟️ {name} ({city})" if city else f"🏟️ {name}",
-            data={
-                CONF_MONITOR_TYPE: MONITOR_TYPE_VENUE,
-                CONF_VENUE_ID:     self._venue_id,
-                CONF_VENUE_NAME:   name,
-                CONF_SEASON_ID:    CURRENT_SEASON_ID,
-            },
-        )
-
-    def _create_team_entry(self) -> ConfigFlowResult:
-        assert self._team_data is not None
-        td = self._team_data
-        name = (td.get("TeamName") or td.get("Name") or f"Lag {self._team_id}").strip()
-        return self.async_create_entry(
-            title=f"👕 {name}",
-            data={
-                CONF_MONITOR_TYPE: MONITOR_TYPE_TEAM,
-                CONF_TEAM_ID:      self._team_id,
-                CONF_TEAM_NAME:    name,
-                CONF_SEASON_ID:    CURRENT_SEASON_ID,
-            },
         )

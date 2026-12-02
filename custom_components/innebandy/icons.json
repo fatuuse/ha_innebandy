@@ -1,0 +1,12 @@
+{
+  "entity": {
+    "calendar": {
+      "kalender": {
+        "default": "mdi:hockey-sticks",
+        "state": {
+          "on": "mdi:record-circle"
+        }
+      }
+    }
+  }
+}

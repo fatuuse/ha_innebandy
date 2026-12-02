@@ -1,91 +1,90 @@
-"""DataUpdateCoordinator för Innebandy."""
+"""DataUpdateCoordinator – enda plats där API-anrop och beräkning sker."""
 from __future__ import annotations
+
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .api import IbisApiClient, Match
+from .api import IbisApiClient, IbisApiError
 from .const import (
-    CONF_MONITOR_TYPE,
-    CONF_SEASON_ID,
-    CONF_TEAM_ID,
-    CONF_VENUE_ID,
     CURRENT_SEASON_ID,
     DOMAIN,
-    MATCH_STATUS_FINISHED,
-    MONITOR_TYPE_TEAM,
-    MONITOR_TYPE_VENUE,
-    SCAN_INTERVAL_DEFAULT,
-    SCAN_INTERVAL_LIVE,
+    POLL_INTERVAL_IDLE,
+    POLL_INTERVAL_LIVE,
+    ObjectType,
 )
+from .models import IbisData
+from .summaries import build_ibis_data
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class InnebandyCoordinator(DataUpdateCoordinator[list[Match]]):
+class IbisCoordinator(DataUpdateCoordinator[IbisData]):
+    """Hämtar matcher och förbereder all data entities behöver.
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        self._monitor_type: str = entry.data.get(CONF_MONITOR_TYPE, MONITOR_TYPE_VENUE)
-        self._venue_id: int     = entry.data.get(CONF_VENUE_ID, 0)
-        self._team_id: int      = entry.data.get(CONF_TEAM_ID, 0)
-        self._season_id: int    = entry.data.get(CONF_SEASON_ID, CURRENT_SEASON_ID)
-        self._client            = IbisApiClient(async_get_clientsession(hass))
+    Entity-klasser får aldrig anropa IbisApiClient själva – all I/O och
+    all filtrering/sortering sker här (eller i summaries.py).
+    """
 
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client: IbisApiClient,
+        object_type: ObjectType,
+        object_id: int,
+        object_name: str,
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
-            name=f"{DOMAIN}_{self._monitor_type}_{self._venue_id or self._team_id}",
-            update_interval=timedelta(seconds=SCAN_INTERVAL_DEFAULT),
+            name=DOMAIN,
+            update_interval=timedelta(seconds=POLL_INTERVAL_IDLE),
         )
+        self._client = client
+        self._object_type = object_type
+        self._object_id = object_id
+        self.object_name = object_name
+        self._not_found_issue_id = f"object_not_found_{object_type}_{object_id}"
 
-    async def _async_update_data(self) -> list[Match]:
+    async def _async_update_data(self) -> IbisData:
         try:
-            if self._monitor_type == MONITOR_TYPE_TEAM:
-                matches = await self._client.async_get_team_matches(
-                    self._team_id, self._season_id
+            if self._object_type is ObjectType.VENUE:
+                matches = await self._client.get_venue_matches(
+                    CURRENT_SEASON_ID, self._object_id
                 )
             else:
-                matches = await self._client.async_get_venue_matches(
-                    self._venue_id, self._season_id
+                matches = await self._client.get_team_matches(
+                    CURRENT_SEASON_ID, self._object_id
                 )
-        except Exception as err:
-            raise UpdateFailed(f"Fel vid hämtning: {err}") from err
+        except IbisApiError as err:
+            if err.status == 404:
+                self._create_not_found_issue()
+            raise UpdateFailed(f"API-fel ({err.status})") from err
 
-        is_live = any(m.is_live for m in matches)
-        new_interval = timedelta(
-            seconds=SCAN_INTERVAL_LIVE if is_live else SCAN_INTERVAL_DEFAULT
+        ir.async_delete_issue(self.hass, DOMAIN, self._not_found_issue_id)
+
+        data = build_ibis_data(matches, dt_util.utcnow())
+        self.update_interval = timedelta(
+            seconds=POLL_INTERVAL_LIVE if data.live_match else POLL_INTERVAL_IDLE
         )
-        if new_interval != self.update_interval:
-            self.update_interval = new_interval
-            _LOGGER.debug("Intervall → %s sek", new_interval.total_seconds())
+        return data
 
-        return matches
+    def _create_not_found_issue(self) -> None:
+        """Skapa en Repairs-issue om det konfigurerade objektet inte hittas.
 
-    @property
-    def upcoming_matches(self) -> list[Match]:
-        now = datetime.now()
-        return [
-            m for m in (self.data or [])
-            if m.is_valid
-            and not m.has_result
-            and m.status != MATCH_STATUS_FINISHED
-            and m.start_time is not None
-            and m.start_time >= now
-        ]
-
-    @property
-    def past_matches(self) -> list[Match]:
-        return [m for m in (self.data or []) if m.has_result or m.status == MATCH_STATUS_FINISHED]
-
-    @property
-    def live_match(self) -> Match | None:
-        return next((m for m in (self.data or []) if m.is_live), None)
-
-    @property
-    def next_match(self) -> Match | None:
-        upcoming = self.upcoming_matches
-        return upcoming[0] if upcoming else None
+        Detta kräver användaråtgärd (ta bort och lägg till på nytt) – därför
+        Repairs istället för ett tyst fel eller bara en loggrad.
+        """
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._not_found_issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="object_not_found",
+            translation_placeholders={"name": self.object_name},
+        )

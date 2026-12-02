@@ -1,85 +1,56 @@
-"""Konstanter för Innebandy-integrationen."""
+"""Konstanter för Innebandy-integrationen.
 
-DOMAIN   = "innebandy"
-VERSION  = "0.0.2"
+OBS: Denna modul får inte importera från aiohttp eller homeassistant –
+den är en beroende för de rena, testbara modulerna models.py och
+summaries.py (och transitivt parsing.py).
+"""
+from __future__ import annotations
 
-# ------------------------------------------------------------------
-# Konfigurationsnycklar
-# ------------------------------------------------------------------
-CONF_MONITOR_TYPE = "monitor_type"
-CONF_VENUE_ID     = "venue_id"
-CONF_VENUE_NAME   = "venue_name"
-CONF_TEAM_ID      = "team_id"
-CONF_TEAM_NAME    = "team_name"
-CONF_SEASON_ID    = "season_id"
+from enum import IntEnum, StrEnum
+from typing import Final
 
-MONITOR_TYPE_VENUE = "venue"
-MONITOR_TYPE_TEAM  = "team"
+DOMAIN: Final = "innebandy"
 
-# ------------------------------------------------------------------
-# HTTP-headers
-# ------------------------------------------------------------------
-USER_AGENT = (
-    f"HomeAssistant-Innebandy/{VERSION} "
-    "(+https://github.com/fatuuse/ha_innebandy)"
-)
+API_BASE: Final = "https://api.innebandy.se/v2/api"
+STARTKIT_URL: Final = f"{API_BASE}/auth/startkit"
+HANDSHAKE_URL: Final = f"{API_BASE}/auth/handshake"
+SEARCH_URL: Final = f"{API_BASE}/public/search"
 
-HEADERS_JSON = {
-    "User-Agent": USER_AGENT,
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "sv-SE,sv;q=0.8,en-US;q=0.5,en;q=0.3",
-    "Content-Type": "application/json",
-}
+TOKEN_EXPIRY_BUFFER: Final = 120  # sekunder
 
-HEADERS_FORM = {
-    "User-Agent": USER_AGENT,
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "sv-SE,sv;q=0.8,en-US;q=0.5,en;q=0.3",
-    "Content-Type": "application/x-www-form-urlencoded",
-}
+CURRENT_SEASON_ID: Final = 44
 
-# ------------------------------------------------------------------
-# API-endpoints
-# ------------------------------------------------------------------
-IBIS_API_BASE = "https://api.innebandy.se/v2/api"
+POLL_INTERVAL_LIVE: Final = 30
+POLL_INTERVAL_IDLE: Final = 900
 
-CURRENT_SEASON_ID = 44
+CONF_TYPE: Final = "type"
+CONF_OBJECT_ID: Final = "object_id"
+CONF_OBJECT_NAME: Final = "object_name"
 
-# Auth
-IBIS_STARTKIT_URL  = f"{IBIS_API_BASE}/auth/startkit"
-IBIS_HANDSHAKE_URL = f"{IBIS_API_BASE}/auth/handshake"
-TOKEN_EXPIRY_BUFFER = 120  # sek innan token-utgång då den förnyas
+# Plattformsnamn. Hålls som vanlig sträng (inte homeassistant.const.Platform)
+# eftersom denna modul importeras av de HA-fria testbara modulerna.
+PLATFORMS: Final[list[str]] = ["calendar"]
 
-# Anläggning (bekräftad)
-IBIS_VENUE_URL = f"{IBIS_API_BASE}/public/venues/{{venue_id}}"
-IBIS_VENUE_MATCHES_URL = (
-    f"{IBIS_API_BASE}/public/seasons/{{season_id}}/venues/{{venue_id}}/matches"
-)
 
-# Lag (bekräftad info, matches-endpoint ej bekräftad – samma mönster)
-IBIS_TEAM_URL = (
-    f"{IBIS_API_BASE}/public/seasons/{{season_id}}/teams/{{team_id}}"
-)
-IBIS_TEAM_MATCHES_URL = (
-    f"{IBIS_API_BASE}/public/seasons/{{season_id}}/teams/{{team_id}}/matches"
-)
+class ObjectType(StrEnum):
+    """Vad en config entry pekar på."""
 
-# Övrigt
-IBIS_SEARCH_URL = f"{IBIS_API_BASE}/public/search"
+    VENUE = "venue"
+    TEAM = "team"
 
-# ------------------------------------------------------------------
-# Matchstatus
-# ------------------------------------------------------------------
-MATCH_STATUS_SCHEDULED = 1
-MATCH_STATUS_LIVE      = 3
-MATCH_STATUS_FINISHED  = 4
 
-# ------------------------------------------------------------------
-# Intervall (sek)
-# ------------------------------------------------------------------
-SCAN_INTERVAL_DEFAULT = 15 * 60
-SCAN_INTERVAL_LIVE    = 30
+class ObjectTypeId(IntEnum):
+    """ObjectTypeID enligt /public/search – bekräftat från API-svar."""
 
-DEFAULT_MATCH_DURATION = 90 * 60   # 90 min
+    TEAM = 1
+    VENUE = 8
+    PERSON = 47
 
-NULL_DATE = "0001-01-01"
+
+class MatchStatus(IntEnum):
+    """MatchStatus enligt API:et."""
+
+    UNKNOWN = 0
+    PLANNED = 1
+    LIVE = 3
+    FINISHED = 4
