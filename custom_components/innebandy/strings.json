@@ -2,32 +2,41 @@
   "config": {
     "step": {
       "user": {
-        "title": "Vad vill du bevaka?",
-        "data": { "monitor_type": "Typ" }
+        "title": "Välj typ",
+        "data": { "type": "Typ" }
       },
-      "venue": {
-        "title": "Lägg till hall",
-        "description": "Ange hall-ID från stats.innebandy.se\nEx: Ingarö Sporthall → **{example}**\n({url})",
-        "data": { "venue_id": "Hall-ID" }
+      "search": {
+        "title": "Sök",
+        "description": "Ange namn på hall eller lag.",
+        "data": { "search_text": "Söktext" }
       },
-      "team": {
-        "title": "Lägg till lag",
-        "description": "Ange lag-ID från stats.innebandy.se\nEx: Ingarö IF P2015 → **{example}**\n({url})",
-        "data": {
-          "team_id":   "Lag-ID",
-          "season_id": "Säsong-ID"
-        }
-      },
-      "confirm": {
-        "title": "Bekräfta",
-        "description": "Vill du bevaka **{name}**?\n{extra}"
+      "pick": {
+        "title": "Välj",
+        "data": { "choice": "Val" }
       }
     },
     "error": {
-      "cannot_connect": "Kunde inte hämta data. Kontrollera ID och försök igen."
+      "cannot_connect": "Kunde inte ansluta. Kontrollera ID och nätverket.",
+      "search_failed": "Sökning misslyckades. Försök igen.",
+      "no_results": "Inga träffar. Prova ett annat sökord.",
+      "empty_search": "Ange ett sökord.",
+      "invalid_choice": "Ogiltigt val."
     },
     "abort": {
-      "already_configured": "Redan tillagd."
+      "already_configured": "Redan konfigurerad."
+    }
+  },
+  "issues": {
+    "object_not_found": {
+      "title": "Hittar inte {name}",
+      "description": "Innebandy-API:et kan inte längre hitta \"{name}\". Hallen eller laget kan ha bytt namn eller tagits bort ur Ibis. Ta bort integrationen och lägg till den igen för att söka på nytt."
+    }
+  },
+  "entity": {
+    "calendar": {
+      "kalender": {
+        "name": "Kalender"
+      }
     }
   }
 }
