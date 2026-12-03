@@ -10,6 +10,7 @@ Lösningen: registrera tomma paket-stubbar i sys.modules med rätt
 __path__, så Python hittar och kör submodulerna direkt via
 sys.path-sökning utan att någonsin köra det riktiga __init__.py.
 """
+
 from __future__ import annotations
 
 import sys

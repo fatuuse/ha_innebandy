@@ -1,14 +1,23 @@
 """Tester för parse_match/parse_matches – ren parsing, ingen nätverksåtkomst."""
+
 from __future__ import annotations
 
 from custom_components.innebandy.const import MatchStatus
-from custom_components.innebandy.parsing import parse_match, parse_matches
+from custom_components.innebandy.parsing import (
+    parse_event_type_ids,
+    parse_goal_events,
+    parse_match,
+    parse_match_detail,
+    parse_matches,
+    parse_player_stats,
+    parse_standings,
+)
 
 RAW_MATCH = {
     "MatchID": 1703992,
     "MatchStatus": 1,
     "MatchDateTime": "2027-02-20T16:30:00",
-    "HomeTeam": "Ingarö IF (B)",
+    "HomeTeam": "Testlag A (B)",
     "AwayTeam": "Åkersberga IBF (B)",
     "GoalsHomeTeam": None,
     "GoalsAwayTeam": None,
@@ -16,7 +25,7 @@ RAW_MATCH = {
     "Cancelled": False,
     "Postponed": False,
     "MatchTimeMissing": False,
-    "Venue": "Ingarö Sporthall ",
+    "Venue": "Testhallen ",
     "CompetitionName": "Herrar Division 4 Norra",
     "SeasonID": 44,
     "BroadcastUrl": "",
@@ -27,8 +36,8 @@ def test_parse_match_basic_fields() -> None:
     match = parse_match(RAW_MATCH)
     assert match.match_id == 1703992
     assert match.status is MatchStatus.PLANNED
-    assert match.home_team == "Ingarö IF (B)"
-    assert match.venue == "Ingarö Sporthall"  # trimmad
+    assert match.home_team == "Testlag A (B)"
+    assert match.venue == "Testhallen"  # trimmad
     assert match.broadcast_url is None  # tom sträng -> None
     assert match.score_str is None
 
@@ -71,3 +80,171 @@ def test_parse_matches_parses_each_item() -> None:
     result = parse_matches([RAW_MATCH, RAW_MATCH])
     assert len(result) == 2
     assert all(m.match_id == 1703992 for m in result)
+
+
+# ------------------------------------------------------------ mål ur Events
+
+
+def _event(event_id: int, minute: int, home: int, away: int, **extra: object) -> dict:
+    return {
+        "MatchEventID": event_id,
+        "MatchID": 1,
+        "Period": 1,
+        "Minute": minute,
+        "Second": 0,
+        "GoalsHomeTeam": home,
+        "GoalsAwayTeam": away,
+        "MatchTeamName": "Testlag A",
+        "IsHomeTeam": True,
+        **extra,
+    }
+
+
+def test_parse_goal_events_kanner_igen_mal_pa_stallning():
+    raw = {
+        "Events": [
+            _event(3, 10, 1, 1, PlayerName="Spelare B", PlayerID=2),
+            _event(
+                1,
+                2,
+                1,
+                0,
+                PlayerName="Spelare A",
+                PlayerID=1,
+                PlayerAssistName="Spelare C",
+                PlayerAssistID=3,
+            ),
+            _event(2, 5, 1, 0, PlayerName="Spelare D", PenaltyCode="201"),
+        ]
+    }
+
+    goals = parse_goal_events(raw)
+
+    assert [g.event_id for g in goals] == [1, 3]
+    assert goals[0].scorer_name == "Spelare A"
+    assert goals[0].assist_name == "Spelare C"
+    assert goals[0].assist_id == 3
+    assert (goals[1].home_goals, goals[1].away_goals) == (1, 1)
+    assert goals[1].assist_id is None
+
+
+def test_parse_goal_events_tal_okand_form():
+    assert parse_goal_events(None) == []
+    assert parse_goal_events({"Events": None}) == []
+
+
+# ------------------------------------------- matchdetalj, tabell, spelare
+
+
+def test_parse_match_extra_falt():
+    raw = dict(
+        RAW_MATCH,
+        HomeTeamID=111111,
+        Referee1="Domare A",
+        Referee2="",
+        VenueLatitude=59.3,
+        VenueLongitude=0,
+        IntermediateResults=[
+            {"Period": 2, "GoalsHomeTeam": 1, "GoalsAwayTeam": 0},
+            {"Period": 1, "GoalsHomeTeam": 0, "GoalsAwayTeam": 2},
+        ],
+    )
+    match = parse_match(raw)
+    assert match.home_team_id == 111111
+    assert match.referees == ("Domare A",)
+    assert match.venue_latitude == 59.3
+    assert match.venue_longitude is None
+    assert match.period_scores == ((0, 2), (1, 0))
+
+
+def test_parse_match_detail_med_typ_id_och_skott():
+    raw = {
+        "Events": [
+            _event(1, 2, 1, 0, MatchEventTypeID=1, PlayerName="Spelare A"),
+            _event(
+                2,
+                4,
+                1,
+                0,
+                MatchEventTypeID=7,
+                PlayerName="Spelare B",
+                PenaltyName="Slag",
+            ),
+        ],
+        "ShotsOnGoal": [
+            {"Period": 1, "ShotsHomeTeam": 5, "ShotsAwayTeam": 2},
+            {"Period": 2, "ShotsHomeTeam": 3, "ShotsAwayTeam": 4},
+        ],
+    }
+    ids = parse_event_type_ids(
+        [
+            {"MatchEventTypeID": 1, "Name": "Mål"},
+            {"MatchEventTypeID": 7, "Name": "Utvisning 2 min"},
+            {"MatchEventTypeID": 9, "Name": "Timeout"},
+        ]
+    )
+
+    detail = parse_match_detail(raw, ids)
+
+    assert ids.goal == {1}
+    assert ids.penalty == {7}
+    assert [g.scorer_name for g in detail.goals] == ["Spelare A"]
+    assert [p.penalty for p in detail.penalties] == ["Slag"]
+    assert (detail.shots_home, detail.shots_away) == (8, 6)
+
+
+def test_parse_standings_summerar_hemma_och_borta():
+    raw = {
+        "StandingsRows": [
+            {
+                "TeamID": 2,
+                "TeamName": "Testlag B",
+                "Position": 2,
+                "Points": 3,
+                "PlayedMatchesHome": 1,
+                "PlayedMatchesAway": 1,
+                "WinsHome": 1,
+                "LossesAway": 1,
+                "GoalsScoredHome": 3,
+                "GoalsScoredAway": 1,
+                "GoalsAgainstHome": 1,
+                "GoalsAgainstAway": 4,
+            },
+            {"TeamID": 1, "TeamName": "Testlag A", "Position": 1, "Points": 6},
+        ]
+    }
+    table = parse_standings(raw, 900001, "Testserien")
+    assert [r.team_id for r in table.rows] == [1, 2]
+    row = table.rows[1]
+    assert (row.played, row.wins, row.losses) == (2, 1, 1)
+    assert (row.goals_for, row.goals_against, row.goal_diff) == (4, 5, -1)
+
+
+def test_parse_player_stats_summerar_tavlingar():
+    raws = [
+        {
+            "PlayerStatisticsRows": [
+                {
+                    "PlayerID": 333333,
+                    "PlayerName": "Spelare Test",
+                    "GoalsScored": 2,
+                    "Assists": 1,
+                    "Points": 3,
+                    "MatchesPlayed": 2,
+                },
+                {"PlayerID": 999999, "PlayerName": "Annan", "Points": 9},
+            ]
+        },
+        {
+            "PlayerStatisticsRows": [
+                {"PlayerID": 333333, "GoalsScored": 1, "Points": 1, "MatchesPlayed": 1},
+            ]
+        },
+        None,
+    ]
+    stats = parse_player_stats(raws, {333333})
+    assert list(stats) == [333333]
+    assert stats[333333].goals == 3
+    assert stats[333333].points == 4
+    assert stats[333333].matches == 3
+    assert stats[333333].name == "Spelare Test"
