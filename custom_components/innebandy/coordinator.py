@@ -1,84 +1,312 @@
 """DataUpdateCoordinator – enda plats där API-anrop och beräkning sker."""
+
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import timedelta
+import time
+from collections.abc import Awaitable
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, TypeVar
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import IbisApiClient, IbisApiError
+from .api import IbisApiClient
 from .const import (
     CURRENT_SEASON_ID,
     DOMAIN,
+    EVENT_MATCH_CHANGED,
+    EVENT_MATCH_EVENT,
     POLL_INTERVAL_IDLE,
     POLL_INTERVAL_LIVE,
+    SEASON_AUTO,
+    SLOW_REFRESH_INTERVAL,
     ObjectType,
 )
-from .models import IbisData
-from .summaries import build_ibis_data
+from .exceptions import IbisApiError, IbisAuthError, IbisConnectionError, IbisError
+from .models import IbisData, IbisEvent, Match, MatchDetail, PlayerStats, Standings
+from .summaries import (
+    active_competition_ids,
+    build_ibis_data,
+    goal_events,
+    is_active,
+    merge_by_id,
+    newly_finished,
+    penalty_events,
+    schedule_changes,
+    status_events,
+)
+
+if TYPE_CHECKING:
+    from .runtime import InnebandyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 
 class IbisCoordinator(DataUpdateCoordinator[IbisData]):
-    """Hämtar matcher och förbereder all data entities behöver.
+    """Hämtar all data och förbereder det entities behöver.
 
     Entity-klasser får aldrig anropa IbisApiClient själva – all I/O och
     all filtrering/sortering sker här (eller i summaries.py).
+
+    Tre nivåer:
+    - matcher: var 15:e minut, var 30:e sekund kring och under match
+      (lag: bara livematches för de aktiva tävlingarna),
+    - matchdetaljer (mål, utvisningar, skott): för pågående matcher,
+    - tabell och spelarstatistik (lag): var 6:e timme och efter slutsignal.
     """
+
+    config_entry: InnebandyConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
+        entry: InnebandyConfigEntry,
         client: IbisApiClient,
         object_type: ObjectType,
         object_id: int,
         object_name: str,
+        season_id: int = SEASON_AUTO,
+        players: frozenset[int] = frozenset(),
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=POLL_INTERVAL_IDLE),
         )
-        self._client = client
-        self._object_type = object_type
+        self.client = client
+        self.object_type = object_type
         self._object_id = object_id
+        self.team_id = object_id if object_type is ObjectType.TEAM else None
         self.object_name = object_name
-        self._not_found_issue_id = f"object_not_found_{object_type}_{object_id}"
+        self._season_option = season_id
+        self.season_id = season_id or CURRENT_SEASON_ID
+        self.player_ids = players
+        self._not_found_issue_id = f"object_not_found_{entry.entry_id}"
+
+        self._last_full_fetch = 0.0
+        self._slow_fetched_at: float | None = None
+        self._standings: dict[int, Standings] = {}
+        self._player_stats: dict[int, PlayerStats] = {}
+        self._details: dict[int, MatchDetail] = {}
+        # Händelse-ID:n som redan skickats. Vid första uppdateringen efter
+        # start markeras befintliga händelser som sedda utan att skickas, så
+        # att en omstart mitt i en match inte ger en flod av notiser.
+        self._seen_event_ids: set[int] = set()
+
+    async def _async_setup(self) -> None:
+        """Körs en gång före första uppdateringen."""
+        if self._season_option == SEASON_AUTO:
+            try:
+                season = await self.client.get_current_season()
+            except IbisError as err:
+                _LOGGER.debug("Säsong kunde inte hämtas: %s", type(err).__name__)
+                season = None
+            self.season_id = season or CURRENT_SEASON_ID
+            _LOGGER.debug("Använder säsong %d", self.season_id)
+        if self.client.auth.signing_available:
+            ir.async_delete_issue(self.hass, DOMAIN, "signing_missing")
+            return
+        _LOGGER.warning("signing.py saknas – API:et avvisar osignerade anrop")
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            "signing_missing",
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="signing_missing",
+        )
+
+    # ------------------------------------------------------------ update
 
     async def _async_update_data(self) -> IbisData:
+        requests_before = self.client.stats.requests
+        previous = self.data.matches if self.data else ()
+        now = dt_util.utcnow()
         try:
-            if self._object_type is ObjectType.VENUE:
-                matches = await self._client.get_venue_matches(
-                    CURRENT_SEASON_ID, self._object_id
-                )
-            else:
-                matches = await self._client.get_team_matches(
-                    CURRENT_SEASON_ID, self._object_id
-                )
+            matches = await self._fetch_matches(previous, now)
         except IbisApiError as err:
             if err.status == 404:
                 self._create_not_found_issue()
-            raise UpdateFailed(f"API-fel ({err.status})") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="api_error",
+                translation_placeholders={"status": str(err.status)},
+            ) from err
+        except IbisConnectionError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="connection_error"
+            ) from err
+        except IbisAuthError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="auth_error"
+            ) from err
 
         ir.async_delete_issue(self.hass, DOMAIN, self._not_found_issue_id)
 
-        data = build_ibis_data(matches, dt_util.utcnow())
-        self.update_interval = timedelta(
-            seconds=POLL_INTERVAL_LIVE if data.live_match else POLL_INTERVAL_IDLE
+        await self._update_details(matches)
+        if self._slow_due(previous, matches):
+            await self._update_slow_data()
+
+        data = build_ibis_data(
+            matches,
+            now,
+            team_id=self.team_id,
+            details=self._details,
+            standings=self._standings,
+            players=self._player_stats,
+        )
+        self._fire_events(previous, matches)
+
+        active = any(is_active(m, now) for m in matches)
+        interval = POLL_INTERVAL_LIVE if active else POLL_INTERVAL_IDLE
+        self.update_interval = timedelta(seconds=interval)
+        _LOGGER.debug(
+            "%s: %d matcher, %d kommande, live=%s, aktiv=%s, %d anrop, nästa om %ds",
+            self.object_type,
+            len(data.matches),
+            data.upcoming_count,
+            data.live_match is not None,
+            active,
+            self.client.stats.requests - requests_before,
+            interval,
         )
         return data
 
-    def _create_not_found_issue(self) -> None:
-        """Skapa en Repairs-issue om det konfigurerade objektet inte hittas.
+    async def _fetch_matches(
+        self, previous: tuple[Match, ...], now: datetime
+    ) -> list[Match]:
+        """Full hämtning, eller för lag: bara livematches kring/under match.
 
-        Detta kräver användaråtgärd (ta bort och lägg till på nytt) – därför
-        Repairs istället för ett tyst fel eller bara en loggrad.
+        Full hämtning görs ändå om en pågående match försvunnit ur
+        livematches eller om förra fulla hämtningen är äldre än 15 min.
         """
+        stale = time.monotonic() - self._last_full_fetch > POLL_INTERVAL_IDLE
+        active_ids = active_competition_ids(previous, now)
+        if self.team_id is not None and previous and active_ids and not stale:
+            fresh = await self.client.get_live_matches(active_ids, self.team_id)
+            fresh_ids = {m.match_id for m in fresh}
+            if all(m.match_id in fresh_ids for m in previous if m.is_live):
+                _LOGGER.debug("Snabbpolling: %d tävling(ar)", len(active_ids))
+                return merge_by_id(previous, fresh)
+
+        if self.object_type is ObjectType.VENUE:
+            matches = await self.client.get_venue_matches(
+                self.season_id, self._object_id
+            )
+        else:
+            matches = await self.client.get_team_matches(
+                self.season_id, self._object_id
+            )
+        self._last_full_fetch = time.monotonic()
+        return matches
+
+    async def _update_details(self, matches: list[Match]) -> None:
+        """Matchdetaljer för pågående matcher. Fel behåller gamla detaljer."""
+        live = [m for m in matches if m.is_live]
+        live_ids = {m.match_id for m in live}
+        self._details = {k: v for k, v in self._details.items() if k in live_ids}
+        results = await asyncio.gather(
+            *(self.client.get_match_detail(m.match_id) for m in live),
+            return_exceptions=True,
+        )
+        for match, result in zip(live, results, strict=True):
+            if isinstance(result, MatchDetail):
+                self._details[match.match_id] = result
+            else:
+                _LOGGER.debug("Matchdetaljer saknas: %s", type(result).__name__)
+
+    def _slow_due(self, previous: tuple[Match, ...], matches: list[Match]) -> bool:
+        if self.team_id is None:
+            return False
+        if self._slow_fetched_at is None:
+            return True
+        if time.monotonic() - self._slow_fetched_at > SLOW_REFRESH_INTERVAL:
+            return True
+        return newly_finished(previous, matches)
+
+    async def _update_slow_data(self) -> None:
+        """Tabell och spelarstatistik. Fel behåller gammal data."""
+        team_id = self.team_id
+        if team_id is None:
+            return
+        competitions = await self._safe(
+            self.client.team_competitions(self.season_id, team_id)
+        )
+        if competitions is None:
+            return
+        tables = await asyncio.gather(
+            *(
+                self.client.get_standings(cid, name)
+                for cid, name in competitions.items()
+            ),
+            return_exceptions=True,
+        )
+        for table in tables:
+            if isinstance(table, Standings) and table.rows:
+                self._standings[table.competition_id] = table
+        if self.player_ids:
+            stats = await self._safe(
+                self.client.get_player_stats(list(competitions), set(self.player_ids))
+            )
+            if stats is not None:
+                self._player_stats = stats
+        self._slow_fetched_at = time.monotonic()
+        _LOGGER.debug(
+            "Långsam data: %d tabeller, %d av %d spelare",
+            len(self._standings),
+            len(self._player_stats),
+            len(self.player_ids),
+        )
+
+    async def _safe(self, call: Awaitable[_T]) -> _T | None:
+        try:
+            return await call
+        except IbisError as err:
+            _LOGGER.debug("Hämtning misslyckades: %s", type(err).__name__)
+            return None
+
+    # ------------------------------------------------------------ events
+
+    def _fire_events(self, previous: tuple[Match, ...], matches: list[Match]) -> None:
+        """Skicka nya händelser på eventbussen (inte vid första uppdateringen)."""
+        first_update = self.data is None
+        by_id = {m.match_id: m for m in matches}
+        events: list[IbisEvent] = []
+        for match_id, detail in self._details.items():
+            match = by_id[match_id]
+            new_goals = [
+                g for g in detail.goals if g.event_id not in self._seen_event_ids
+            ]
+            new_penalties = [
+                p for p in detail.penalties if p.event_id not in self._seen_event_ids
+            ]
+            self._seen_event_ids.update(g.event_id for g in new_goals)
+            self._seen_event_ids.update(p.event_id for p in new_penalties)
+            events += goal_events(match, new_goals) + penalty_events(
+                match, new_penalties
+            )
+        if first_update:
+            return
+
+        events = status_events(previous, matches) + events
+        for event in events:
+            self.hass.bus.async_fire(EVENT_MATCH_EVENT, event.as_event_data())
+        changes = schedule_changes(previous, matches)
+        for change in changes:
+            self.hass.bus.async_fire(EVENT_MATCH_CHANGED, change.as_event_data())
+        if events or changes:
+            _LOGGER.debug("%d match-event, %d ändringar", len(events), len(changes))
+
+    def _create_not_found_issue(self) -> None:
+        """Repairs-issue när hallen/laget inte hittas (kräver användaråtgärd)."""
         ir.async_create_issue(
             self.hass,
             DOMAIN,

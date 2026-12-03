@@ -7,6 +7,31 @@
           "on": "mdi:record-circle"
         }
       }
+    },
+    "sensor": {
+      "nasta_match": {
+        "default": "mdi:calendar-clock"
+      },
+      "live_match": {
+        "default": "mdi:hockey-sticks"
+      },
+      "last_result": {
+        "default": "mdi:history"
+      },
+      "last_outcome": {
+        "default": "mdi:trophy-outline",
+        "state": {
+          "win": "mdi:trophy",
+          "draw": "mdi:handshake-outline",
+          "loss": "mdi:close-circle-outline"
+        }
+      },
+      "standings": {
+        "default": "mdi:format-list-numbered"
+      },
+      "player": {
+        "default": "mdi:account"
+      }
     }
   }
 }

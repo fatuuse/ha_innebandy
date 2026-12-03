@@ -1,4 +1,5 @@
 """Runtime-data lagrad på ConfigEntry.runtime_data (inte hass.data)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
