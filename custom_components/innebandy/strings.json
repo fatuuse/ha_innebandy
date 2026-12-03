@@ -2,40 +2,114 @@
   "config": {
     "step": {
       "user": {
-        "title": "Välj typ",
-        "data": { "type": "Typ" }
+        "title": "Choose type",
+        "data": {
+          "type": "Type"
+        }
       },
       "search": {
-        "title": "Sök",
-        "description": "Ange namn på hall eller lag.",
-        "data": { "search_text": "Söktext" }
+        "title": "Search",
+        "description": "Enter the name of a venue or team.",
+        "data": {
+          "search_text": "Search text"
+        }
       },
       "pick": {
-        "title": "Välj",
-        "data": { "choice": "Val" }
+        "title": "Choose",
+        "data": {
+          "choice": "Choice"
+        }
       }
     },
     "error": {
-      "cannot_connect": "Kunde inte ansluta. Kontrollera ID och nätverket.",
-      "search_failed": "Sökning misslyckades. Försök igen.",
-      "no_results": "Inga träffar. Prova ett annat sökord.",
-      "empty_search": "Ange ett sökord.",
-      "invalid_choice": "Ogiltigt val."
+      "cannot_connect": "Could not connect to the Innebandy API. Check your network and try again.",
+      "search_failed": "The search failed. Try again.",
+      "no_results": "No results. Try another search term.",
+      "empty_search": "Enter a search term.",
+      "invalid_choice": "Invalid choice.",
+      "not_found": "The selected venue or team could not be found."
     },
     "abort": {
-      "already_configured": "Redan konfigurerad."
+      "already_configured": "This venue or team is already configured.",
+      "reconfigure_successful": "Reconfiguration successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Season ID to fetch matches for (0 = automatic). Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
+        "data": {
+          "season_id": "Season ID",
+          "players": "Players to follow (team only)"
+        }
+      }
+    },
+    "error": {
+      "invalid_players": "Enter player IDs as numbers separated by space or comma."
+    }
+  },
+  "selector": {
+    "object_type": {
+      "options": {
+        "venue": "Venue",
+        "team": "Team"
+      }
     }
   },
   "issues": {
     "object_not_found": {
-      "title": "Hittar inte {name}",
-      "description": "Innebandy-API:et kan inte längre hitta \"{name}\". Hallen eller laget kan ha bytt namn eller tagits bort ur Ibis. Ta bort integrationen och lägg till den igen för att söka på nytt."
+      "title": "{name} not found",
+      "description": "The Innebandy API can no longer find \"{name}\". The venue or team may have been renamed or removed. Open the integration, choose ⋮ → Reconfigure and search again."
+    },
+    "signing_missing": {
+      "title": "Signing module missing",
+      "description": "The file signing.py is missing from custom_components/innebandy. The Innebandy API rejects unsigned requests, so no data can be fetched. Add the file and restart Home Assistant."
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "The Innebandy API returned HTTP {status}."
+    },
+    "connection_error": {
+      "message": "Could not connect to the Innebandy API."
+    },
+    "auth_error": {
+      "message": "Could not get an access token from the Innebandy API."
+    },
+    "invalid_entry_data": {
+      "message": "The configuration entry is invalid. Remove and add the integration again."
     }
   },
   "entity": {
     "calendar": {
       "kalender": {
-        "name": "Kalender"
+        "name": "Calendar"
+      }
+    },
+    "sensor": {
+      "nasta_match": {
+        "name": "Next match"
+      },
+      "live_match": {
+        "name": "Live match"
+      },
+      "last_result": {
+        "name": "Last result"
+      },
+      "last_outcome": {
+        "name": "Last outcome",
+        "state": {
+          "win": "Win",
+          "draw": "Draw",
+          "loss": "Loss"
+        }
+      },
+      "standings": {
+        "name": "Standings {competition}"
+      },
+      "player": {
+        "name": "{player}"
       }
     }
   }

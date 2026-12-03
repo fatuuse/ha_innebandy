@@ -11,6 +11,13 @@ test = [
     "pytest-asyncio",
     "aiohttp",
 ]
+test-ha = [
+    "pytest-homeassistant-custom-component",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 target-version = "py311"
@@ -18,3 +25,12 @@ target-version = "py311"
 [tool.mypy]
 python_version = "3.11"
 ignore_missing_imports = true
+
+# Home Assistant installeras inte i quality-jobbet, så ConfigFlow blir Any och
+# mypy känner inte till nyckelordet domain= i klassdefinitionen.
+[[tool.mypy.overrides]]
+module = ["custom_components.innebandy.config_flow", "innebandy.config_flow"]
+disable_error_code = ["call-arg"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]

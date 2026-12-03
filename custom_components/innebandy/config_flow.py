@@ -1,43 +1,85 @@
-"""Config flow: välj typ → sök på namn → välj bland träffar."""
+"""Config flow: välj typ → sök på namn → välj bland träffar.
+
+Flödet använder en egen aiohttp-session (egen cookiejar för handshake).
+HA stänger den vid avstängning; integrationen får inte stänga den själv.
+"""
+
 from __future__ import annotations
 
 import logging
+from typing import Any
 
-import aiohttp
 import voluptuous as vol
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .api import IbisApiClient, IbisApiError
+from .api import IbisApiClient
 from .auth import IbisAuth
 from .const import (
     CONF_OBJECT_ID,
     CONF_OBJECT_NAME,
+    CONF_PLAYERS,
+    CONF_SEASON_ID,
     CONF_TYPE,
     CURRENT_SEASON_ID,
     DOMAIN,
+    SEASON_AUTO,
     ObjectType,
 )
+from .exceptions import IbisApiError, IbisAuthError, IbisConnectionError
+from .summaries import parse_player_ids
 
 _LOGGER = logging.getLogger(__name__)
 
-
-async def _build_client() -> tuple[aiohttp.ClientSession, IbisApiClient]:
-    session = aiohttp.ClientSession()
-    return session, IbisApiClient(session, IbisAuth(session))
+CONF_SEARCH_TEXT = "search_text"
+CONF_CHOICE = "choice"
 
 
-class InnebandyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
     """Tre steg: typ, sökning, val bland sökträffar."""
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> InnebandyOptionsFlow:
+        return InnebandyOptionsFlow()
+
     def __init__(self) -> None:
-        self._object_type: ObjectType | None = None
-        self._results: list[dict[str, str | int]] = []
+        self._object_type: ObjectType = ObjectType.VENUE
+        self._results: list[dict[str, Any]] = []
+        self._client: IbisApiClient | None = None
+
+    def _api(self) -> IbisApiClient:
+        """Signerad klient, en per flöde (återanvänder token och session)."""
+        if self._client is None:
+            session = async_create_clientsession(self.hass)
+            self._client = IbisApiClient(session, IbisAuth(session))
+        return self._client
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Byt hall/lag utan att ta bort integrationen."""
+        entry = self._get_reconfigure_entry()
+        self._object_type = ObjectType(entry.data[CONF_TYPE])
+        return await self.async_step_search()
 
     async def async_step_user(
-        self, user_input: dict[str, str] | None = None
-    ) -> config_entries.ConfigFlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             self._object_type = ObjectType(user_input[CONF_TYPE])
             return await self.async_step_search()
@@ -45,92 +87,142 @@ class InnebandyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_TYPE): vol.In(
-                        {ObjectType.VENUE: "Hall", ObjectType.TEAM: "Lag"}
+                    vol.Required(CONF_TYPE): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[t.value for t in ObjectType],
+                            translation_key="object_type",
+                            mode=SelectSelectorMode.LIST,
+                        )
                     )
                 }
             ),
         )
 
     async def async_step_search(
-        self, user_input: dict[str, str] | None = None
-    ) -> config_entries.ConfigFlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            search_text = user_input.get("search_text", "").strip()
+            search_text = str(user_input.get(CONF_SEARCH_TEXT, "")).strip()
             if not search_text:
-                errors["search_text"] = "empty_search"
+                errors[CONF_SEARCH_TEXT] = "empty_search"
             else:
-                session, client = await _build_client()
                 try:
+                    client = self._api()
                     if self._object_type is ObjectType.VENUE:
                         self._results = await client.search_venues(search_text)
                     else:
                         self._results = await client.search_teams(search_text)
                 except IbisApiError as err:
-                    _LOGGER.debug("Sökning misslyckades HTTP %d", err.status)
+                    _LOGGER.debug("Sökning misslyckades: HTTP %d", err.status)
                     errors["base"] = "search_failed"
-                finally:
-                    await session.close()
-
-                if not errors and not self._results:
-                    errors["search_text"] = "no_results"
-                if not errors:
-                    return await self.async_step_pick()
+                except (IbisConnectionError, IbisAuthError) as err:
+                    _LOGGER.debug("Sökning misslyckades: %s", type(err).__name__)
+                    errors["base"] = "cannot_connect"
+                else:
+                    _LOGGER.debug("Sökning gav %d träffar", len(self._results))
+                    if not self._results:
+                        errors[CONF_SEARCH_TEXT] = "no_results"
+                    else:
+                        return await self.async_step_pick()
 
         return self.async_show_form(
             step_id="search",
-            data_schema=vol.Schema({vol.Required("search_text"): str}),
+            data_schema=vol.Schema({vol.Required(CONF_SEARCH_TEXT): str}),
             errors=errors,
         )
 
     async def async_step_pick(
-        self, user_input: dict[str, str] | None = None
-    ) -> config_entries.ConfigFlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         choices = {
-            str(r["ObjectID"]): str(r.get("Name", r["ObjectID"]))
+            str(r["ObjectID"]): str(r.get("Name") or r["ObjectID"])
             for r in self._results
             if r.get("ObjectID")
         }
 
         if user_input is not None:
-            chosen_id = int(user_input["choice"])
-            name = choices.get(str(chosen_id))
-            if name is None:
+            chosen = str(user_input[CONF_CHOICE])
+            name = choices.get(chosen)
+            if name is None or not chosen.isdigit():
                 errors["base"] = "invalid_choice"
             else:
-                session, client = await _build_client()
+                chosen_id = int(chosen)
+                unique_id = f"{self._object_type}_{chosen_id}"
+                await self.async_set_unique_id(unique_id)
+                if (
+                    self.source != SOURCE_RECONFIGURE
+                    or self._get_reconfigure_entry().unique_id != unique_id
+                ):
+                    self._abort_if_unique_id_configured()
                 try:
+                    client = self._api()
                     if self._object_type is ObjectType.VENUE:
                         validated = await client.validate_venue(chosen_id)
                     else:
+                        season = await client.get_current_season()
                         validated = await client.validate_team(
-                            CURRENT_SEASON_ID, chosen_id
+                            season or CURRENT_SEASON_ID, chosen_id
                         )
-                except IbisApiError as err:
-                    _LOGGER.debug("Validering misslyckades HTTP %d", err.status)
-                    validated = None
-                finally:
-                    await session.close()
-
-                if validated is None:
+                except (IbisApiError, IbisConnectionError, IbisAuthError) as err:
+                    _LOGGER.debug("Validering misslyckades: %s", type(err).__name__)
                     errors["base"] = "cannot_connect"
                 else:
-                    assert self._object_type is not None
-                    await self.async_set_unique_id(f"{self._object_type}_{chosen_id}")
-                    self._abort_if_unique_id_configured()
-                    return self.async_create_entry(
-                        title=name,
-                        data={
-                            CONF_TYPE: self._object_type,
-                            CONF_OBJECT_ID: chosen_id,
-                            CONF_OBJECT_NAME: name,
-                        },
-                    )
+                    data = {
+                        CONF_TYPE: self._object_type.value,
+                        CONF_OBJECT_ID: chosen_id,
+                        CONF_OBJECT_NAME: name,
+                    }
+                    if validated is None:
+                        errors["base"] = "not_found"
+                    elif self.source == SOURCE_RECONFIGURE:
+                        return self.async_update_reload_and_abort(
+                            self._get_reconfigure_entry(),
+                            unique_id=unique_id,
+                            title=name,
+                            data=data,
+                        )
+                    else:
+                        return self.async_create_entry(title=name, data=data)
 
         return self.async_show_form(
             step_id="pick",
-            data_schema=vol.Schema({vol.Required("choice"): vol.In(choices)}),
+            data_schema=vol.Schema({vol.Required(CONF_CHOICE): vol.In(choices)}),
             errors=errors,
+        )
+
+
+class InnebandyOptionsFlow(OptionsFlow):
+    """Alternativ: säsong och (för lag) spelare att följa. Laddar om entry."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        is_team = self.config_entry.data.get(CONF_TYPE) == ObjectType.TEAM
+        errors: dict[str, str] = {}
+        options = self.config_entry.options
+        players_text = " ".join(str(p) for p in options.get(CONF_PLAYERS, []))
+
+        if user_input is not None:
+            data: dict[str, Any] = {CONF_SEASON_ID: user_input[CONF_SEASON_ID]}
+            if is_team:
+                players_text = str(user_input.get(CONF_PLAYERS, ""))
+                players = parse_player_ids(players_text)
+                if players is None:
+                    errors[CONF_PLAYERS] = "invalid_players"
+                else:
+                    data[CONF_PLAYERS] = players
+            if not errors:
+                return self.async_create_entry(data=data)
+
+        schema: dict[Any, Any] = {
+            vol.Required(
+                CONF_SEASON_ID, default=options.get(CONF_SEASON_ID, SEASON_AUTO)
+            ): vol.All(vol.Coerce(int), vol.Range(min=SEASON_AUTO)),
+        }
+        if is_team:
+            schema[vol.Optional(CONF_PLAYERS, default=players_text)] = str
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema(schema), errors=errors
         )

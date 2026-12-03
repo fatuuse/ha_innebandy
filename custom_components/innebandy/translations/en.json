@@ -2,40 +2,114 @@
   "config": {
     "step": {
       "user": {
-        "title": "Select type",
-        "data": { "type": "Type" }
+        "title": "Choose type",
+        "data": {
+          "type": "Type"
+        }
       },
       "search": {
         "title": "Search",
-        "description": "Enter the name of the venue or team.",
-        "data": { "search_text": "Search text" }
+        "description": "Enter the name of a venue or team.",
+        "data": {
+          "search_text": "Search text"
+        }
       },
       "pick": {
-        "title": "Select",
-        "data": { "choice": "Choice" }
+        "title": "Choose",
+        "data": {
+          "choice": "Choice"
+        }
       }
     },
     "error": {
-      "cannot_connect": "Could not connect. Check ID and network.",
-      "search_failed": "Search failed. Please try again.",
-      "no_results": "No results. Try a different search term.",
+      "cannot_connect": "Could not connect to the Innebandy API. Check your network and try again.",
+      "search_failed": "The search failed. Try again.",
+      "no_results": "No results. Try another search term.",
       "empty_search": "Enter a search term.",
-      "invalid_choice": "Invalid choice."
+      "invalid_choice": "Invalid choice.",
+      "not_found": "The selected venue or team could not be found."
     },
     "abort": {
-      "already_configured": "Already configured."
+      "already_configured": "This venue or team is already configured.",
+      "reconfigure_successful": "Reconfiguration successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Season ID to fetch matches for (0 = automatic). Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
+        "data": {
+          "season_id": "Season ID",
+          "players": "Players to follow (team only)"
+        }
+      }
+    },
+    "error": {
+      "invalid_players": "Enter player IDs as numbers separated by space or comma."
+    }
+  },
+  "selector": {
+    "object_type": {
+      "options": {
+        "venue": "Venue",
+        "team": "Team"
+      }
     }
   },
   "issues": {
     "object_not_found": {
-      "title": "Can't find {name}",
-      "description": "The Innebandy API can no longer find \"{name}\". The venue or team may have been renamed or removed in Ibis. Remove and re-add the integration to search again."
+      "title": "{name} not found",
+      "description": "The Innebandy API can no longer find \"{name}\". The venue or team may have been renamed or removed. Open the integration, choose ⋮ → Reconfigure and search again."
+    },
+    "signing_missing": {
+      "title": "Signing module missing",
+      "description": "The file signing.py is missing from custom_components/innebandy. The Innebandy API rejects unsigned requests, so no data can be fetched. Add the file and restart Home Assistant."
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "The Innebandy API returned HTTP {status}."
+    },
+    "connection_error": {
+      "message": "Could not connect to the Innebandy API."
+    },
+    "auth_error": {
+      "message": "Could not get an access token from the Innebandy API."
+    },
+    "invalid_entry_data": {
+      "message": "The configuration entry is invalid. Remove and add the integration again."
     }
   },
   "entity": {
     "calendar": {
       "kalender": {
         "name": "Calendar"
+      }
+    },
+    "sensor": {
+      "nasta_match": {
+        "name": "Next match"
+      },
+      "live_match": {
+        "name": "Live match"
+      },
+      "last_result": {
+        "name": "Last result"
+      },
+      "last_outcome": {
+        "name": "Last outcome",
+        "state": {
+          "win": "Win",
+          "draw": "Draw",
+          "loss": "Loss"
+        }
+      },
+      "standings": {
+        "name": "Standings {competition}"
+      },
+      "player": {
+        "name": "{player}"
       }
     }
   }

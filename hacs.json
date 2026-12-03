@@ -1,5 +1,8 @@
 {
   "name": "Innebandy",
   "content_in_root": false,
-  "render_readme": false
+  "zip_release": true,
+  "filename": "innebandy.zip",
+  "render_readme": false,
+  "homeassistant": "2025.2.0"
 }
