@@ -1,5 +1,9 @@
 # Innebandy för Home Assistant
 
+> **Varning:** Integrationen använder inget officiellt, dokumenterat API. Den kan
+> sluta fungera utan förvarning, och användningen kan stå i strid med
+> innebandy.se:s villkor – använd på eget ansvar.
+
 Visar matcher för en innebandyhall eller ett lag från stats.innebandy.se som
 kalender och sensorer i Home Assistant.
 

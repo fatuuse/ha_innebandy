@@ -1,9 +1,12 @@
 # Changelog
 
-## [0.1.0] - 2026-12-02
+## [0.1.0] - 2026-12-03
 ### Fixat
 - `MatchStatus` följer API-specen: 2 = pågår, 3 = periodpaus. Tidigare räknades bara 3 som live och pågående matcher (2) blev okända
 - Aktuell säsong läses från `IsCurrentSeason` (enligt specen)
+- Integrationen stänger inte längre HA:s aiohttp-session själv (HA förbjuder det; sessionen stängs av HA vid avstängning). Config flow använder en session per flöde
+- Matchdetaljer och tabeller kastas inte bort om klassen laddats på nytt (kontroll mot undantag i stället för typ)
+- mypy-fel i `summaries.py` (typ för tabellattributet)
 
 ### Tillagt
 - Sensor **Senaste resultat** (slutresultat, periodresultat, utfall) och för lag **Senaste utfall** (vinst/oavgjort/förlust)
@@ -29,6 +32,8 @@
 - HA-tester i `tests_ha/` (config flow, reconfigure, options, setup/unload, sensorer, retry, Repairs, diagnostik) och CI-jobb `pytest-ha`
 - `examples/spelare_mal_assist/`: blueprint och automation för notis när en spelare gör mål eller assist
 - Nya tester: saknat lag/hall ger 404-fel, cache av tävlingar, timeout → `IbisConnectionError`, startkit-fel → `IbisAuthError`, API-räknare
+- Brand-ikon i `custom_components/innebandy/brand/` (`icon.png`, `icon@2x.png`) för HACS och Home Assistant
+- `categories` i `manifest.json`
 
 ### Ändrat
 - Sensorer: `entity_description`; **Nästa match** är `TIMESTAMP` (datetime), ingen `state_class`, `None` i stället för "none"
@@ -42,3 +47,5 @@
 - Inga `assert` eller `# type: ignore` kvar i integrationen; options flow utan egen `__init__`
 - `hacs.json`: kräver Home Assistant 2025.2; `manifest.json`: `integration_type: service`
 - Testdata använder påhittade namn och ID:n
+- Alla exempel ligger direkt i `examples/` med egna filnamn
+- HACS installerar från release-zippen `innebandy.zip` (`zip_release`) i stället för repots källkod
