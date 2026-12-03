@@ -1,6 +1,9 @@
 {
   "domain": "innebandy",
   "name": "Innebandy",
+  "categories": [
+    "productivity_information.calendars_todos"
+  ],
   "codeowners": [
     "@fatuuse"
   ],

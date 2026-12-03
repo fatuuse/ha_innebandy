@@ -33,10 +33,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) ->
         ) from err
 
     # Egen session per entry: handshake-cookien ska inte delas med andra
-    # entries eller integrationer. Stängs via async_on_unload (även när
-    # setup misslyckas och HA gör retry).
+    # entries eller integrationer. HA stänger sessionen vid avstängning och
+    # tillåter inte att integrationen stänger den själv.
     session = async_create_clientsession(hass)
-    entry.async_on_unload(session.close)
 
     client = IbisApiClient(session, IbisAuth(session))
     coordinator = IbisCoordinator(

@@ -237,7 +237,7 @@ def standings_attributes(
                 "teams": len(standings.rows),
             }
         )
-    attrs["table"] = [
+    table: list[dict[str, str | int]] = [
         {
             "position": r.position,
             "team": r.team_name,
@@ -247,6 +247,7 @@ def standings_attributes(
         }
         for r in standings.rows
     ]
+    attrs["table"] = table
     return attrs
 
 

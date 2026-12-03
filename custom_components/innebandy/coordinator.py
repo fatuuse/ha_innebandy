@@ -218,10 +218,10 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             return_exceptions=True,
         )
         for match, result in zip(live, results, strict=True):
-            if isinstance(result, MatchDetail):
-                self._details[match.match_id] = result
-            else:
+            if isinstance(result, BaseException):
                 _LOGGER.debug("Matchdetaljer saknas: %s", type(result).__name__)
+            else:
+                self._details[match.match_id] = result
 
     def _slow_due(self, previous: tuple[Match, ...], matches: list[Match]) -> bool:
         if self.team_id is None:
@@ -250,7 +250,9 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             return_exceptions=True,
         )
         for table in tables:
-            if isinstance(table, Standings) and table.rows:
+            if isinstance(table, BaseException):
+                _LOGGER.debug("Tabell saknas: %s", type(table).__name__)
+            elif table.rows:
                 self._standings[table.competition_id] = table
         if self.player_ids:
             stats = await self._safe(

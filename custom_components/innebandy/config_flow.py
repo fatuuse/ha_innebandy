@@ -1,14 +1,12 @@
 """Config flow: välj typ → sök på namn → välj bland träffar.
 
-Varje steg använder en egen, kortlivad aiohttp-session (egen cookiejar för
-handshake) som stängs direkt efter anropet.
+Flödet använder en egen aiohttp-session (egen cookiejar för handshake).
+HA stänger den vid avstängning; integrationen får inte stänga den själv.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Any
 
 import voluptuous as vol
@@ -19,7 +17,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -49,16 +47,6 @@ CONF_SEARCH_TEXT = "search_text"
 CONF_CHOICE = "choice"
 
 
-@asynccontextmanager
-async def _client(hass: HomeAssistant) -> AsyncIterator[IbisApiClient]:
-    """Signerad klient på en egen session som stängs efteråt."""
-    session = async_create_clientsession(hass)
-    try:
-        yield IbisApiClient(session, IbisAuth(session))
-    finally:
-        await session.close()
-
-
 class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
     """Tre steg: typ, sökning, val bland sökträffar."""
 
@@ -72,6 +60,14 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._object_type: ObjectType = ObjectType.VENUE
         self._results: list[dict[str, Any]] = []
+        self._client: IbisApiClient | None = None
+
+    def _api(self) -> IbisApiClient:
+        """Signerad klient, en per flöde (återanvänder token och session)."""
+        if self._client is None:
+            session = async_create_clientsession(self.hass)
+            self._client = IbisApiClient(session, IbisAuth(session))
+        return self._client
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -112,11 +108,11 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_SEARCH_TEXT] = "empty_search"
             else:
                 try:
-                    async with _client(self.hass) as client:
-                        if self._object_type is ObjectType.VENUE:
-                            self._results = await client.search_venues(search_text)
-                        else:
-                            self._results = await client.search_teams(search_text)
+                    client = self._api()
+                    if self._object_type is ObjectType.VENUE:
+                        self._results = await client.search_venues(search_text)
+                    else:
+                        self._results = await client.search_teams(search_text)
                 except IbisApiError as err:
                     _LOGGER.debug("Sökning misslyckades: HTTP %d", err.status)
                     errors["base"] = "search_failed"
@@ -161,14 +157,14 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
                 ):
                     self._abort_if_unique_id_configured()
                 try:
-                    async with _client(self.hass) as client:
-                        if self._object_type is ObjectType.VENUE:
-                            validated = await client.validate_venue(chosen_id)
-                        else:
-                            season = await client.get_current_season()
-                            validated = await client.validate_team(
-                                season or CURRENT_SEASON_ID, chosen_id
-                            )
+                    client = self._api()
+                    if self._object_type is ObjectType.VENUE:
+                        validated = await client.validate_venue(chosen_id)
+                    else:
+                        season = await client.get_current_season()
+                        validated = await client.validate_team(
+                            season or CURRENT_SEASON_ID, chosen_id
+                        )
                 except (IbisApiError, IbisConnectionError, IbisAuthError) as err:
                     _LOGGER.debug("Validering misslyckades: %s", type(err).__name__)
                     errors["base"] = "cannot_connect"
