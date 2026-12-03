@@ -14,7 +14,6 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
-    async_fire_time_changed,
 )
 from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
@@ -137,8 +136,9 @@ def _goal(event_id: int, home: int) -> GoalEvent:
     )
 
 
-async def _tick(hass: HomeAssistant) -> None:
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+async def _refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Kör en uppdatering direkt, oberoende av timern."""
+    await entry.runtime_data.coordinator.async_refresh()
     await hass.async_block_till_done()
 
 
@@ -155,11 +155,19 @@ async def test_nya_mal_skickar_event_men_inte_gamla(
     await hass.async_block_till_done()
     assert events == []  # mål före start skickas inte
 
+    assert mock_api["get_match_detail"].await_count == 1
     mock_api["get_match_detail"].return_value = MatchDetail(
         goals=(_goal(1, 1), _goal(2, 2))
     )
-    await _tick(hass)
+    await _refresh(hass, entry)
+    assert mock_api["get_match_detail"].await_count == 2
 
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.last_update_success, repr(coordinator.last_exception)
+    assert coordinator.data.live_match is not None, "ingen live-match i data"
+    assert coordinator.data.live_attributes.get("last_goal"), (
+        f"matchdetaljer saknas i data: {coordinator.data.live_attributes}"
+    )
     assert [(e.data["type"], e.data["player"]) for e in events] == [
         ("goal", "Spelare Test"),
         ("assist", "Spelare Assist"),
@@ -182,7 +190,7 @@ async def test_slutsignal_och_flyttad_match(
         replace(live, status=MatchStatus.FINISHED),
         replace(later, venue="Annan hall"),
     ]
-    await _tick(hass)
+    await _refresh(hass, entry)
 
     assert [e.data["type"] for e in events] == ["match_ended"]
     assert [(c.data["change"], c.data["new"]) for c in changes] == [
