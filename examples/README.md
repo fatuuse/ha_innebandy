@@ -5,6 +5,7 @@
 | `spelare_mal_assist_blueprint.yaml` | Blueprint: notis när vald spelare gör mål eller assist |
 | `spelare_mal_assist.yaml` | Samma sak som vanlig automation |
 | `slutsignal_och_mal.yaml` | Notis vid slutsignal, blinka lampa vid mål |
+| `dashboard_kort.yaml` | Dashboardkort: nästa och pågående match, senaste resultat, tabell och uppdateringsknapp |
 | `matchandring.yaml` | Notis när en match flyttas, byter hall, ställs in eller skjuts upp |
 
 Blueprinten kopieras till `config/blueprints/automation/innebandy/`. Övriga
