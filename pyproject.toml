@@ -13,6 +13,7 @@ test = [
 ]
 test-ha = [
     "pytest-homeassistant-custom-component",
+    "mypy",
 ]
 
 [tool.pytest.ini_options]
@@ -24,13 +25,11 @@ target-version = "py311"
 
 [tool.mypy]
 python_version = "3.11"
+strict = true
 ignore_missing_imports = true
-
-# Home Assistant installeras inte i quality-jobbet, så ConfigFlow blir Any och
-# mypy känner inte till nyckelordet domain= i klassdefinitionen.
-[[tool.mypy.overrides]]
-module = ["custom_components.innebandy.config_flow", "innebandy.config_flow"]
-disable_error_code = ["call-arg"]
+# Strikt typning kräver Home Assistants typer. Hela paketet kontrolleras i
+# CI-jobbet pytest-ha (där HA är installerat); quality-jobbet kontrollerar
+# bara modulerna som saknar HA-importer.
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components"]
