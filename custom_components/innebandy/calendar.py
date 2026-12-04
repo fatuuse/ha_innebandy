@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Final
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant
@@ -10,9 +11,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import IbisCoordinator
 from .entity import IbisEntity
-from .models import AttrValue, Match
+from .models import AttrValue, CalendarEntry
 from .runtime import InnebandyConfigEntry
-from .summaries import MATCH_DURATION, matches_in_range
+from .summaries import entries_in_range
+
+PARALLEL_UPDATES: Final = 0
 
 
 async def async_setup_entry(
@@ -23,21 +26,14 @@ async def async_setup_entry(
     async_add_entities([InnebandyCalendar(entry.runtime_data.coordinator)])
 
 
-def _to_calendar_event(match: Match) -> CalendarEvent | None:
-    """Mappa en Match till ett CalendarEvent. None om tid saknas."""
-    if match.dt is None:
-        return None
-    summary = match.title
-    if match.is_live:
-        summary = f"🔴 {summary}"
-    if match.score_str:
-        summary = f"{summary} ({match.score_str})"
+def _to_event(entry: CalendarEntry) -> CalendarEvent:
+    """CalendarEntry → HA:s CalendarEvent (ren omvandling)."""
     return CalendarEvent(
-        start=match.dt,
-        end=match.dt + MATCH_DURATION,
-        summary=summary,
-        description=match.competition,
-        location=match.venue,
+        start=entry.start,
+        end=entry.end,
+        summary=entry.summary,
+        description=entry.description,
+        location=entry.location,
     )
 
 
@@ -51,15 +47,14 @@ class InnebandyCalendar(IbisEntity, CalendarEntity):
 
     @property
     def event(self) -> CalendarEvent | None:
-        data = self.coordinator.data
-        match = data.live_match or data.next_match
-        return _to_calendar_event(match) if match else None
+        entry = self.coordinator.data.current_entry
+        return _to_event(entry) if entry else None
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
-        matches = matches_in_range(self.coordinator.data.matches, start_date, end_date)
-        return [e for m in matches if (e := _to_calendar_event(m)) is not None]
+        entries = self.coordinator.data.calendar_entries
+        return [_to_event(e) for e in entries_in_range(entries, start_date, end_date)]
 
     @property
     def extra_state_attributes(self) -> dict[str, AttrValue]:

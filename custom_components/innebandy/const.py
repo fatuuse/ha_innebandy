@@ -7,6 +7,7 @@ summaries.py (och transitivt parsing.py).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from typing import Final
 
@@ -23,8 +24,19 @@ CURRENT_SEASON_ID: Final = 44  # fallback om säsongen inte kan hämtas
 SEASON_AUTO: Final = 0  # options-värde: hämta aktuell säsong från API:et
 SEASONS_URL: Final = f"{API_BASE}/public/seasons"
 
-POLL_INTERVAL_LIVE: Final = 30
+# Under aktiv match görs ändå en full hämtning minst så här ofta (sekunder).
 POLL_INTERVAL_IDLE: Final = 900
+# Utan match i närheten: uppdatera högst så här sällan (sekunder).
+POLL_INTERVAL_NEAR: Final = 3600  # nästa match inom NEAR_WINDOW
+POLL_INTERVAL_FAR: Final = 3 * 3600  # nästa match längre bort, eller ingen
+NEAR_WINDOW: Final = 24 * 3600
+POLL_INTERVAL_MIN: Final = 60
+# Matchdetaljer hämtas vid ändrad ställning/status, och annars var N:e pollning.
+DETAIL_EVERY: Final = 3
+
+CONF_LIVE_INTERVAL: Final = "live_interval"
+CONF_EVENTS: Final = "events"
+LIVE_INTERVAL_OPTIONS: Final = (30, 60, 120)
 
 CONF_TYPE: Final = "type"
 CONF_OBJECT_ID: Final = "object_id"
@@ -41,6 +53,35 @@ class ObjectType(StrEnum):
 
     VENUE = "venue"
     TEAM = "team"
+
+
+@dataclass(frozen=True, slots=True)
+class PollProfile:
+    """Uppdateringstakt per typ av config entry (sekunder).
+
+    Hallar används mest som kalender och har ofta matcher i följd hela
+    dagen, så de uppdateras glesare än lag.
+    """
+
+    near: int  # nästa match inom NEAR_WINDOW
+    far: int  # nästa match längre bort, eller ingen
+    full_fetch: int  # full hämtning minst så här ofta under aktiv match
+    live_interval: int  # standard för alternativet live-intervall
+    events: bool  # standard för alternativet matchhändelser
+
+
+POLL_PROFILES: Final = {
+    ObjectType.TEAM: PollProfile(
+        near=POLL_INTERVAL_NEAR,
+        far=POLL_INTERVAL_FAR,
+        full_fetch=POLL_INTERVAL_IDLE,
+        live_interval=60,
+        events=True,
+    ),
+    ObjectType.VENUE: PollProfile(
+        near=3 * 3600, far=6 * 3600, full_fetch=1800, live_interval=120, events=False
+    ),
+}
 
 
 class ObjectTypeId(IntEnum):
@@ -68,9 +109,9 @@ EVENT_MATCH_CHANGED: Final = f"{DOMAIN}_match_changed"
 
 CONF_PLAYERS: Final = "players"
 
-# Långsam data (tabell, spelarstatistik) hämtas så här ofta, och dessutom
-# direkt efter att en bevakad match blivit avslutad.
-SLOW_REFRESH_INTERVAL: Final = 6 * 3600
+# Långsam data (tabell, spelarstatistik) hämtas vid start och direkt efter
+# slutsignal; som reserv dessutom så här ofta.
+SLOW_REFRESH_INTERVAL: Final = 24 * 3600
 # Snabbpolling börjar så här långt före avsparken (livematches listar en
 # match 30 min före start) och pågår högst så här länge efter avsparken.
 PRE_MATCH_WINDOW: Final = 30 * 60

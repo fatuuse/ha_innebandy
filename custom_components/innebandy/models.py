@@ -44,6 +44,11 @@ class Match:
     venue_latitude: float | None = None
     venue_longitude: float | None = None
     period_scores: tuple[tuple[int, int], ...] = ()
+    venue_id: int | None = None
+    home_team_short: str = ""
+    away_team_short: str = ""
+    age_category: str = ""
+    category: str = ""
 
     @property
     def is_live(self) -> bool:
@@ -216,6 +221,18 @@ class MatchChange:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarEntry:
+    """En kalenderhändelse, färdig att visas (HA-fri motsvarighet till
+    CalendarEvent)."""
+
+    start: datetime
+    end: datetime
+    summary: str
+    description: str
+    location: str
+
+
+@dataclass(frozen=True, slots=True)
 class IbisData:
     """Förberäknad data från coordinatorn.
 
@@ -227,6 +244,9 @@ class IbisData:
     live_match: Match | None
     next_match: Match | None
     upcoming_count: int
+    live_value: str | None = None
+    current_entry: CalendarEntry | None = None
+    calendar_entries: tuple[CalendarEntry, ...] = ()
     last_match: Match | None = None
     last_outcome: Outcome | None = None
     next_attributes: dict[str, AttrValue] = field(default_factory=dict)
@@ -239,5 +259,8 @@ class IbisData:
     standings: dict[int, Standings] = field(default_factory=dict)
     own_rows: dict[int, StandingsRow] = field(default_factory=dict)
     standings_attributes: dict[int, dict[str, AttrValue]] = field(default_factory=dict)
+    standings_values: dict[int, int] = field(default_factory=dict)
     players: dict[int, PlayerStats] = field(default_factory=dict)
+    player_values: dict[int, int] = field(default_factory=dict)
+    player_pictures: dict[int, str] = field(default_factory=dict)
     player_attributes: dict[int, dict[str, AttrValue]] = field(default_factory=dict)

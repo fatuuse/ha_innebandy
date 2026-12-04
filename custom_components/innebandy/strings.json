@@ -18,7 +18,8 @@
         "title": "Choose",
         "data": {
           "choice": "Choice"
-        }
+        },
+        "description": "Several results can have the same name. The number in parentheses is the number of matches this season (venues only), and # is the ID."
       }
     },
     "error": {
@@ -38,10 +39,12 @@
     "step": {
       "init": {
         "title": "Options",
-        "description": "Season ID to fetch matches for (0 = automatic). Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
+        "description": "Season ID to fetch matches for (0 = automatic). Update interval: how often data is fetched around and during matches; longer means fewer requests but later notifications. Match events require extra requests during matches. Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
         "data": {
           "season_id": "Season ID",
-          "players": "Players to follow (team only)"
+          "players": "Players to follow (team only)",
+          "live_interval": "Update interval during matches",
+          "events": "Send match events (goals, assists, penalties)"
         }
       }
     },
@@ -54,6 +57,13 @@
       "options": {
         "venue": "Venue",
         "team": "Team"
+      }
+    },
+    "live_interval": {
+      "options": {
+        "30": "30 seconds",
+        "60": "60 seconds",
+        "120": "2 minutes"
       }
     }
   },
@@ -79,6 +89,12 @@
     },
     "invalid_entry_data": {
       "message": "The configuration entry is invalid. Remove and add the integration again."
+    },
+    "entry_not_found": {
+      "message": "No Innebandy entry with ID {entry_id} was found."
+    },
+    "entry_not_loaded": {
+      "message": "{name} is not loaded."
     }
   },
   "entity": {
@@ -110,6 +126,22 @@
       },
       "player": {
         "name": "{player}"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Fetch fresh data now instead of waiting for the next scheduled update.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entry",
+          "description": "The venue or team to refresh. Leave empty to refresh all."
+        },
+        "include_standings": {
+          "name": "Include standings",
+          "description": "Also fetch standings and player statistics."
+        }
       }
     }
   }

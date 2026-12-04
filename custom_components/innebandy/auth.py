@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,8 @@ class IbisAuth:
         self._expires_at: datetime | None = None
         self._session_secret: str | None = None
         self._clock_offset_ms: int = 0
+        # Klienten delas mellan config entries: bara en förnyelse åt gången.
+        self._lock = asyncio.Lock()
 
     @property
     def token_expires_at(self) -> datetime | None:
@@ -45,23 +48,32 @@ class IbisAuth:
         """True om signing.py finns med i koden."""
         return _signing is not None
 
-    async def ensure_token(self) -> str:
-        """Returnera ett giltigt token; hämta nytt vid behov."""
-        if (
+    def _token_valid(self) -> bool:
+        return bool(
             self._token
             and self._expires_at
             and datetime.now(UTC)
             < self._expires_at - timedelta(seconds=TOKEN_EXPIRY_BUFFER)
-        ):
-            return self._token
-        await self._refresh()
+        )
+
+    async def ensure_token(self) -> str:
+        """Returnera ett giltigt token; hämta nytt vid behov.
+
+        Låset gör att samtidiga anropare väntar på samma förnyelse i stället
+        för att hämta var sitt token.
+        """
+        if not self._token_valid():
+            async with self._lock:
+                if not self._token_valid():
+                    await self._refresh()
         if self._token is None:
             raise IbisAuthError("inget token efter startkit")
         return self._token
 
     async def refresh(self) -> None:
         """Tvinga fram nytt token + handshake (t.ex. vid signature_refresh)."""
-        await self._refresh()
+        async with self._lock:
+            await self._refresh()
 
     async def _refresh(self) -> None:
         try:

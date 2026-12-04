@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
-from .api import IbisApiClient
-from .auth import IbisAuth
 from .const import (
+    CONF_EVENTS,
+    CONF_LIVE_INTERVAL,
     CONF_OBJECT_ID,
     CONF_OBJECT_NAME,
     CONF_PLAYERS,
@@ -21,6 +22,16 @@ from .const import (
 )
 from .coordinator import IbisCoordinator
 from .runtime import IbisRuntimeData, InnebandyConfigEntry
+from .services import async_setup_services
+from .shared import async_get_shared_client, async_release_shared_client
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Tjänster registreras en gång, oberoende av config entries."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) -> bool:
@@ -32,12 +43,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) ->
             translation_domain=DOMAIN, translation_key="invalid_entry_data"
         ) from err
 
-    # Egen session per entry: handshake-cookien ska inte delas med andra
-    # entries eller integrationer. HA stänger sessionen vid avstängning och
-    # tillåter inte att integrationen stänger den själv.
-    session = async_create_clientsession(hass)
-
-    client = IbisApiClient(session, IbisAuth(session))
+    client = async_get_shared_client(hass, entry.entry_id)
+    entry.async_on_unload(lambda: async_release_shared_client(hass, entry.entry_id))
     coordinator = IbisCoordinator(
         hass,
         entry,
@@ -47,10 +54,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) ->
         object_name=entry.data.get(CONF_OBJECT_NAME, str(object_id)),
         season_id=entry.options.get(CONF_SEASON_ID, SEASON_AUTO),
         players=frozenset(entry.options.get(CONF_PLAYERS, [])),
+        live_interval=entry.options.get(CONF_LIVE_INTERVAL),
+        events_enabled=entry.options.get(CONF_EVENTS),
     )
     await coordinator.async_config_entry_first_refresh()
 
-    entry.runtime_data = IbisRuntimeData(session=session, coordinator=coordinator)
+    entry.runtime_data = IbisRuntimeData(coordinator=coordinator)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
