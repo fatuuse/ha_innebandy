@@ -390,3 +390,136 @@ def test_newly_finished():
     new = [_match(match_id=1, status=MatchStatus.FINISHED)]
     assert summaries.newly_finished(old, new)
     assert not summaries.newly_finished(new, new)
+
+
+def test_search_label_skiljer_likadana_namn():
+    result = {"ObjectID": 467, "Name": "Testhallen", "SecondaryObjectName": "Testort"}
+    assert summaries.search_label(result, 12) == "Testhallen – Testort (12) #467"
+    assert summaries.search_label({"ObjectID": 5, "Name": "Hall"}, None) == "Hall #5"
+    same = {"ObjectID": 6, "Name": "Hall", "SecondaryObjectName": "Hall"}
+    assert summaries.search_label(same, 0) == "Hall (0) #6"
+
+
+def test_calendar_entry_och_live_value():
+    live = _match(status=MatchStatus.IN_PROGRESS)
+    data = summaries.build_ibis_data([live], NOW)
+
+    assert data.live_value == "0 – 0"  # pågående utan mål
+    assert data.current_entry is not None
+    assert data.current_entry.summary.startswith("🔴 ")
+    assert len(data.calendar_entries) == 1
+
+
+def test_entries_in_range_och_installda_utelamnas():
+    first = _match(match_id=1, dt=NOW + timedelta(days=1))
+    cancelled = _match(match_id=2, dt=NOW + timedelta(days=2), cancelled=True)
+    data = summaries.build_ibis_data([first, cancelled], NOW)
+
+    found = summaries.entries_in_range(
+        data.calendar_entries, NOW, NOW + timedelta(days=3)
+    )
+    assert len(found) == 1
+    assert summaries.entries_in_range(data.calendar_entries, NOW, NOW) == []
+
+
+def test_team_label():
+    assert summaries.team_label("Testlag A", "") == "Testlag A"
+    assert summaries.team_label("Testlag A", "Testlag A P2014B") == "Testlag A P2014B"
+    assert summaries.team_label("Testlag A", "P2014B") == "Testlag A (P2014B)"
+    assert summaries.team_label("Testlag A (B)", "Testlag") == "Testlag A (B)"
+
+
+def test_calendar_entry_visar_lag_och_klass():
+    match = _match(
+        home_team="Testlag A",
+        home_team_short="P2014B",
+        home_team_id=111111,
+        away_team="Testlag B",
+        away_team_short="Testlag B",
+        competition="Testserien",
+        age_category="Pojkar 12",
+    )
+
+    entry = summaries.calendar_entry(match)
+    assert entry is not None
+    assert entry.summary == "Testlag A (P2014B) – Testlag B"
+    assert entry.description == "Testserien · Pojkar 12"
+
+    own = summaries.calendar_entry(match, 111111, "Testlag A P2014B")
+    assert own is not None
+    assert own.summary == "Testlag A P2014B – Testlag B"
+
+
+def test_filter_search_results_alla_ord():
+    results = [
+        {
+            "ObjectID": 1,
+            "Name": "Testlag A P2014B",
+            "SecondaryObjectName": "Testförening",
+        },
+        {
+            "ObjectID": 2,
+            "Name": "Testlag A P2012",
+            "SecondaryObjectName": "Testförening",
+        },
+        {"ObjectID": 3, "Name": "Annat lag"},
+    ]
+    assert [
+        r["ObjectID"]
+        for r in summaries.filter_search_results(results, "p2014b testlag")
+    ] == [1]
+    assert [
+        r["ObjectID"] for r in summaries.filter_search_results(results, "testförening")
+    ] == [1, 2]
+    # Inget matchar filtret: API:ets träffar behålls.
+    assert len(summaries.filter_search_results(results, "okänt")) == 3
+
+
+# ------------------------------------------------------------ schemaläggning
+
+
+def test_next_update_seconds():
+    live = _match(status=MatchStatus.IN_PROGRESS)
+    assert summaries.next_update_seconds([live], NOW, 60) == 60
+
+    soon = _match(dt=NOW + timedelta(minutes=50))  # förfönster om 20 min
+    assert summaries.next_update_seconds([soon], NOW, 60) == 20 * 60
+
+    today = _match(dt=NOW + timedelta(hours=5))
+    assert summaries.next_update_seconds([today], NOW, 60) == 3600
+
+    far = _match(dt=NOW + timedelta(days=3))
+    assert summaries.next_update_seconds([far], NOW, 60) == 3 * 3600
+    assert summaries.next_update_seconds([], NOW, 60) == 3 * 3600
+
+
+def test_detail_due():
+    live = _match(status=MatchStatus.IN_PROGRESS, home_score=1, away_score=0)
+    scored = _match(status=MatchStatus.IN_PROGRESS, home_score=2, away_score=0)
+    paused = _match(status=MatchStatus.INTERMISSION, home_score=1, away_score=0)
+
+    assert summaries.detail_due(live, live, has_detail=False, polls_since=0)
+    assert summaries.detail_due(scored, live, has_detail=True, polls_since=0)
+    assert summaries.detail_due(paused, live, has_detail=True, polls_since=0)
+    assert not summaries.detail_due(live, live, has_detail=True, polls_since=0)
+    assert not summaries.detail_due(live, live, has_detail=True, polls_since=1)
+    assert summaries.detail_due(live, live, has_detail=True, polls_since=2)
+
+
+def test_hall_uppdateras_glesare():
+    from custom_components.innebandy.const import POLL_PROFILES, ObjectType
+
+    venue = POLL_PROFILES[ObjectType.VENUE]
+    team = POLL_PROFILES[ObjectType.TEAM]
+    today = [_match(dt=NOW + timedelta(hours=10))]
+    far = [_match(dt=NOW + timedelta(days=3))]
+
+    assert (
+        summaries.next_update_seconds(today, NOW, 60, venue.near, venue.far) == 3 * 3600
+    )
+    assert (
+        summaries.next_update_seconds(far, NOW, 60, venue.near, venue.far) == 6 * 3600
+    )
+    assert summaries.next_update_seconds(today, NOW, 60, team.near, team.far) == 3600
+    assert venue.live_interval > team.live_interval
+    assert venue.events is False

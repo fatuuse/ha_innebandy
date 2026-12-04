@@ -248,3 +248,18 @@ def test_parse_player_stats_summerar_tavlingar():
     assert stats[333333].points == 4
     assert stats[333333].matches == 3
     assert stats[333333].name == "Spelare Test"
+
+
+def test_parse_standings_tal_lista_av_rader_och_grupper():
+    row_a = {"TeamID": 1, "TeamName": "Testlag A", "Position": 1, "Points": 6}
+    row_b = {"TeamID": 2, "TeamName": "Testlag B", "Position": 2, "Points": 3}
+
+    as_rows = parse_standings([row_a, row_b], 1, "Serie")
+    as_groups = parse_standings(
+        [{"StandingsRows": [row_a]}, {"StandingsRows": [row_b]}], 1, "Serie"
+    )
+    nested = parse_standings({"Standings": [{"StandingsRows": [row_a, row_b]}]}, 1, "S")
+
+    for table in (as_rows, as_groups, nested):
+        assert [r.team_id for r in table.rows] == [1, 2]
+    assert parse_standings({"x": 1}, 1, "S").rows == ()

@@ -313,7 +313,9 @@ def test_team_matches_cachar_tavlingar():
 
     team_calls = [c for c in session.calls if "/teams/" in c["url"]]
     assert len(team_calls) == 1
-    assert len(session.calls) == 3
+    # Andra anropet inom cache-tiden återanvänder även tävlingens matcher.
+    assert len(session.calls) == 2
+    assert client.stats.cache_hits == 1
 
 
 def test_venue_matches_404_ger_fel_inte_tom_lista():
@@ -499,3 +501,97 @@ def test_get_standings_och_spelare():
 
     assert table.rows[0].team_name == "A"
     assert stats[333333].points == 4
+
+
+def test_venue_matches_ovantat_svar_ger_fel():
+    session = FakeSession(
+        route("/public/seasons/44/venues/222222/matches", (200, {"Matches": []}))
+    )
+    client = make_client(session)
+
+    with pytest.raises(IbisApiError):
+        asyncio.run(client.get_venue_matches(44, 222222))
+
+
+def test_venue_matches_tom_lista_ar_ok():
+    session = FakeSession(route("/public/seasons/44/venues/222222/matches", (200, [])))
+    client = make_client(session)
+
+    assert asyncio.run(client.get_venue_matches(44, 222222)) == []
+
+
+def test_get_live_matches_filtrerar_hall():
+    live = [
+        {"MatchID": 1, "VenueID": 222222, "MatchStatus": 2},
+        {"MatchID": 2, "VenueID": 333333, "MatchStatus": 2},
+    ]
+    session = FakeSession(route("/public/competitions/900001/livematches", (200, live)))
+    client = make_client(session)
+
+    result = asyncio.run(client.get_live_matches({900001}, venue_id=222222))
+
+    assert [m.match_id for m in result] == [1]
+
+
+# ------------------------------------------------------------- GET-cache
+
+
+def test_samtidiga_get_delar_anrop():
+    session = FakeSession(route("/public/venues/222222", (200, {"Name": "Hallen"})))
+    client = make_client(session)
+
+    async def both():
+        return await asyncio.gather(
+            client.validate_venue(222222), client.validate_venue(222222)
+        )
+
+    assert asyncio.run(both()) == ["Hallen", "Hallen"]
+    assert len(session.calls) == 1
+    assert client.stats.cache_hits == 1
+
+
+def test_fel_cachas_inte():
+    session = FakeSession(
+        route("/public/venues/222222", (500, "fel"), (200, {"Name": "Hallen"}))
+    )
+    client = make_client(session)
+
+    with pytest.raises(IbisApiError):
+        asyncio.run(client.validate_venue(222222))
+    assert asyncio.run(client.validate_venue(222222)) == "Hallen"
+
+
+def test_cache_gar_ut(monkeypatch):
+    session = FakeSession(
+        route(
+            "/public/venues/222222",
+            (200, {"Name": "Gammal"}),
+            (200, {"Name": "Ny"}),
+        )
+    )
+    client = make_client(session)
+    clock = [1000.0]
+    monkeypatch.setattr(api_module.time, "monotonic", lambda: clock[0])
+
+    assert asyncio.run(client.validate_venue(222222)) == "Gammal"
+    clock[0] += api_module.GET_CACHE_TTL + 1
+    assert asyncio.run(client.validate_venue(222222)) == "Ny"
+
+
+def test_samtidiga_anrop_hamtar_ett_token():
+    session = FakeSession(
+        {
+            **route("/auth/startkit", (200, {"accessToken": "ny-token"})),
+            **route("/auth/handshake", (200, {"ss": "ss-key", "st": 0, "vf": False})),
+            **route("/public/venues/1", (200, {"Name": "A"})),
+            **route("/public/venues/2", (200, {"Name": "B"})),
+        }
+    )
+    client = IbisApiClient(session, IbisAuth(session))
+
+    async def both():
+        return await asyncio.gather(client.validate_venue(1), client.validate_venue(2))
+
+    assert asyncio.run(both()) == ["A", "B"]
+    startkit = [c for c in session.calls if "startkit" in c["url"]]
+    assert len(startkit) == 1
