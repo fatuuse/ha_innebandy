@@ -18,7 +18,8 @@
         "title": "Välj",
         "data": {
           "choice": "Val"
-        }
+        },
+        "description": "Flera träffar kan ha samma namn. Siffran inom parentes är antal matcher denna säsong (endast hallar) och # är ID."
       }
     },
     "error": {
@@ -38,10 +39,12 @@
     "step": {
       "init": {
         "title": "Alternativ",
-        "description": "Säsongs-ID som matcher hämtas för (0 = automatiskt). Spelare: spelar-ID:n separerade med mellanslag eller komma, från spelarens sida på stats.innebandy.se.",
+        "description": "Säsongs-ID som matcher hämtas för (0 = automatiskt). Uppdateringsintervall: hur ofta data hämtas kring och under match; längre ger färre anrop men senare notiser. Matchhändelser kräver extra anrop under match. Spelare: spelar-ID:n separerade med mellanslag eller komma, från spelarens sida på stats.innebandy.se.",
         "data": {
           "season_id": "Säsongs-ID",
-          "players": "Spelare att följa (endast lag)"
+          "players": "Spelare att följa (endast lag)",
+          "live_interval": "Uppdateringsintervall under match",
+          "events": "Skicka matchhändelser (mål, assist, utvisningar)"
         }
       }
     },
@@ -54,6 +57,13 @@
       "options": {
         "venue": "Hall",
         "team": "Lag"
+      }
+    },
+    "live_interval": {
+      "options": {
+        "30": "30 sekunder",
+        "60": "60 sekunder",
+        "120": "2 minuter"
       }
     }
   },
@@ -79,6 +89,12 @@
     },
     "invalid_entry_data": {
       "message": "Konfigurationen är ogiltig. Ta bort och lägg till integrationen igen."
+    },
+    "entry_not_found": {
+      "message": "Ingen Innebandy-post med ID {entry_id} hittades."
+    },
+    "entry_not_loaded": {
+      "message": "{name} är inte laddad."
     }
   },
   "entity": {
@@ -110,6 +126,22 @@
       },
       "player": {
         "name": "{player}"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Uppdatera",
+      "description": "Hämta ny data direkt i stället för att vänta på nästa schemalagda uppdatering.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Post",
+          "description": "Hallen eller laget som ska uppdateras. Lämna tomt för att uppdatera alla."
+        },
+        "include_standings": {
+          "name": "Ta med tabell",
+          "description": "Hämta även tabell och spelarstatistik."
+        }
       }
     }
   }
