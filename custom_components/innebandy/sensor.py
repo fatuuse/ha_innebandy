@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -15,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import Outcome
@@ -24,7 +25,7 @@ from .entity import IbisEntity
 from .models import AttrValue, IbisData
 from .runtime import InnebandyConfigEntry
 
-LIVE_WITHOUT_SCORE: str = "live"
+PARALLEL_UPDATES: Final = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -37,7 +38,7 @@ class IbisSensorEntityDescription(SensorEntityDescription):
     team_only: bool = False
 
 
-SENSORS: tuple[IbisSensorEntityDescription, ...] = (
+SENSORS: Final[tuple[IbisSensorEntityDescription, ...]] = (
     IbisSensorEntityDescription(
         key="next_match",
         translation_key="nasta_match",
@@ -49,9 +50,7 @@ SENSORS: tuple[IbisSensorEntityDescription, ...] = (
     IbisSensorEntityDescription(
         key="live_match",
         translation_key="live_match",
-        value_fn=lambda d: (
-            (d.live_match.score_str or LIVE_WITHOUT_SCORE) if d.live_match else None
-        ),
+        value_fn=lambda d: d.live_value,
         attributes_fn=lambda d: d.live_attributes,
         picture_fn=lambda d: d.live_picture,
     ),
@@ -65,6 +64,7 @@ SENSORS: tuple[IbisSensorEntityDescription, ...] = (
     IbisSensorEntityDescription(
         key="last_outcome",
         translation_key="last_outcome",
+        entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.ENUM,
         options=[str(o) for o in Outcome],
         value_fn=lambda d: str(d.last_outcome) if d.last_outcome else None,
@@ -79,8 +79,9 @@ async def async_setup_entry(
     entry: InnebandyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Tabellsensorer skapas för tävlingar som fanns vid start och
-    spelarsensorer för spelarna i alternativen."""
+    """Tabellsensorer läggs till för varje tävling laget deltar i, även
+    tävlingar som tillkommer under säsongen. Spelarsensorer skapas för
+    spelarna i alternativen."""
     coordinator = entry.runtime_data.coordinator
     is_team = coordinator.team_id is not None
     entities: list[SensorEntity] = [
@@ -89,14 +90,29 @@ async def async_setup_entry(
         if is_team or not desc.team_only
     ]
     entities += [
-        IbisStandingsSensor(coordinator, cid, table.competition)
-        for cid, table in coordinator.data.standings.items()
-    ]
-    entities += [
         IbisPlayerSensor(coordinator, pid, _player_name(coordinator.data, pid))
         for pid in sorted(coordinator.player_ids)
     ]
     async_add_entities(entities)
+
+    known: set[int] = set()
+
+    @callback
+    def _add_new_standings() -> None:
+        """Lägg till tabellsensorer för tävlingar som dykt upp sedan sist."""
+        new = {
+            cid: table.competition
+            for cid, table in coordinator.data.standings.items()
+            if cid not in known
+        }
+        if new:
+            known.update(new)
+            async_add_entities(
+                IbisStandingsSensor(coordinator, cid, name) for cid, name in new.items()
+            )
+
+    _add_new_standings()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_standings))
 
 
 def _player_name(data: IbisData, player_id: int) -> str:
@@ -128,10 +144,20 @@ class IbisSensor(IbisEntity, SensorEntity):
         return self.entity_description.picture_fn(self.coordinator.data)
 
 
+STANDINGS_DESCRIPTION: Final = SensorEntityDescription(
+    key="standings", translation_key="standings"
+)
+PLAYER_DESCRIPTION: Final = SensorEntityDescription(
+    key="player",
+    translation_key="player",
+    state_class=SensorStateClass.MEASUREMENT,
+)
+
+
 class IbisStandingsSensor(IbisEntity, SensorEntity):
     """Lagets placering i en tävling. Hela tabellen som attribut."""
 
-    _attr_translation_key = "standings"
+    entity_description = STANDINGS_DESCRIPTION
     _unrecorded_attributes = frozenset({"table"})
 
     def __init__(
@@ -143,8 +169,7 @@ class IbisStandingsSensor(IbisEntity, SensorEntity):
 
     @property
     def native_value(self) -> int | None:
-        row = self.coordinator.data.own_rows.get(self._competition_id)
-        return row.position if row else None
+        return self.coordinator.data.standings_values.get(self._competition_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, AttrValue]:
@@ -154,8 +179,7 @@ class IbisStandingsSensor(IbisEntity, SensorEntity):
 class IbisPlayerSensor(IbisEntity, SensorEntity):
     """Poäng för en spelare under säsongen, mål och assist som attribut."""
 
-    _attr_translation_key = "player"
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    entity_description = PLAYER_DESCRIPTION
 
     def __init__(self, coordinator: IbisCoordinator, player_id: int, name: str) -> None:
         super().__init__(coordinator, f"player_{player_id}")
@@ -164,8 +188,7 @@ class IbisPlayerSensor(IbisEntity, SensorEntity):
 
     @property
     def native_value(self) -> int | None:
-        stats = self.coordinator.data.players.get(self._player_id)
-        return stats.points if stats else None
+        return self.coordinator.data.player_values.get(self._player_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, AttrValue]:
@@ -173,5 +196,4 @@ class IbisPlayerSensor(IbisEntity, SensorEntity):
 
     @property
     def entity_picture(self) -> str | None:
-        stats = self.coordinator.data.players.get(self._player_id)
-        return stats.image_url if stats else None
+        return self.coordinator.data.player_pictures.get(self._player_id)

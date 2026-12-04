@@ -25,5 +25,14 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
-      - name: Mypy type check
-        run: uv run mypy custom_components
+      - name: Mypy strict (moduler utan Home Assistant)
+        run: >-
+          uv run mypy --follow-imports=silent
+          custom_components/innebandy/const.py
+          custom_components/innebandy/exceptions.py
+          custom_components/innebandy/models.py
+          custom_components/innebandy/parsing.py
+          custom_components/innebandy/summaries.py
+          custom_components/innebandy/signing.py
+          custom_components/innebandy/api.py
+          custom_components/innebandy/auth.py

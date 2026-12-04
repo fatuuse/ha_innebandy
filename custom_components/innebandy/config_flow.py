@@ -6,8 +6,9 @@ HA stänger den vid avstängning; integrationen får inte stänga den själv.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+from typing import Any, Final
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -20,6 +21,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -28,6 +30,8 @@ from homeassistant.helpers.selector import (
 from .api import IbisApiClient
 from .auth import IbisAuth
 from .const import (
+    CONF_EVENTS,
+    CONF_LIVE_INTERVAL,
     CONF_OBJECT_ID,
     CONF_OBJECT_NAME,
     CONF_PLAYERS,
@@ -35,16 +39,20 @@ from .const import (
     CONF_TYPE,
     CURRENT_SEASON_ID,
     DOMAIN,
+    LIVE_INTERVAL_OPTIONS,
+    POLL_PROFILES,
     SEASON_AUTO,
     ObjectType,
 )
 from .exceptions import IbisApiError, IbisAuthError, IbisConnectionError
-from .summaries import parse_player_ids
+from .summaries import parse_player_ids, search_label
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_SEARCH_TEXT = "search_text"
-CONF_CHOICE = "choice"
+CONF_SEARCH_TEXT: Final = "search_text"
+CONF_CHOICE: Final = "choice"
+# Högst så många sökträffar får ett räknat antal matcher.
+MAX_COUNTED: Final = 10
 
 
 class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -61,6 +69,7 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._object_type: ObjectType = ObjectType.VENUE
         self._results: list[dict[str, Any]] = []
         self._client: IbisApiClient | None = None
+        self._match_counts: dict[int, int] = {}
 
     def _api(self) -> IbisApiClient:
         """Signerad klient, en per flöde (återanvänder token och session)."""
@@ -121,6 +130,8 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "cannot_connect"
                 else:
                     _LOGGER.debug("Sökning gav %d träffar", len(self._results))
+                    if self._results and self._object_type is ObjectType.VENUE:
+                        await self._count_venue_matches(client)
                     if not self._results:
                         errors[CONF_SEARCH_TEXT] = "no_results"
                     else:
@@ -132,19 +143,50 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def _count_venue_matches(self, client: IbisApiClient) -> None:
+        """Antal matcher i säsongen per hall, så att likadana namn går att
+        skilja åt. Fel ger inget antal för den hallen."""
+        ids = [
+            int(r["ObjectID"]) for r in self._results[:MAX_COUNTED] if r.get("ObjectID")
+        ]
+        try:
+            season = await client.get_current_season() or CURRENT_SEASON_ID
+        except (IbisApiError, IbisConnectionError, IbisAuthError):
+            season = CURRENT_SEASON_ID
+        results = await asyncio.gather(
+            *(client.get_venue_matches(season, venue_id) for venue_id in ids),
+            return_exceptions=True,
+        )
+        self._match_counts = {
+            venue_id: len(result)
+            for venue_id, result in zip(ids, results, strict=True)
+            if not isinstance(result, BaseException)
+        }
+        self._results.sort(
+            key=lambda r: -self._match_counts.get(int(r.get("ObjectID") or 0), -1)
+        )
+        _LOGGER.debug("Matcher per sökträff: %s", sorted(self._match_counts.values()))
+
     async def async_step_pick(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        choices = {
+        names = {
             str(r["ObjectID"]): str(r.get("Name") or r["ObjectID"])
+            for r in self._results
+            if r.get("ObjectID")
+        }
+        choices = {
+            str(r["ObjectID"]): search_label(
+                r, self._match_counts.get(int(r["ObjectID"]))
+            )
             for r in self._results
             if r.get("ObjectID")
         }
 
         if user_input is not None:
             chosen = str(user_input[CONF_CHOICE])
-            name = choices.get(chosen)
+            name = names.get(chosen)
             if name is None or not chosen.isdigit():
                 errors["base"] = "invalid_choice"
             else:
@@ -194,18 +236,24 @@ class InnebandyConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class InnebandyOptionsFlow(OptionsFlow):
-    """Alternativ: säsong och (för lag) spelare att följa. Laddar om entry."""
+    """Alternativ: säsong, live-intervall, händelser och (för lag) spelare.
+    Ändring laddar om entry."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         is_team = self.config_entry.data.get(CONF_TYPE) == ObjectType.TEAM
+        profile = POLL_PROFILES[ObjectType.TEAM if is_team else ObjectType.VENUE]
         errors: dict[str, str] = {}
         options = self.config_entry.options
         players_text = " ".join(str(p) for p in options.get(CONF_PLAYERS, []))
 
         if user_input is not None:
-            data: dict[str, Any] = {CONF_SEASON_ID: user_input[CONF_SEASON_ID]}
+            data: dict[str, Any] = {
+                CONF_SEASON_ID: user_input[CONF_SEASON_ID],
+                CONF_LIVE_INTERVAL: int(user_input[CONF_LIVE_INTERVAL]),
+                CONF_EVENTS: bool(user_input[CONF_EVENTS]),
+            }
             if is_team:
                 players_text = str(user_input.get(CONF_PLAYERS, ""))
                 players = parse_player_ids(players_text)
@@ -220,6 +268,19 @@ class InnebandyOptionsFlow(OptionsFlow):
             vol.Required(
                 CONF_SEASON_ID, default=options.get(CONF_SEASON_ID, SEASON_AUTO)
             ): vol.All(vol.Coerce(int), vol.Range(min=SEASON_AUTO)),
+            vol.Required(
+                CONF_LIVE_INTERVAL,
+                default=str(options.get(CONF_LIVE_INTERVAL, profile.live_interval)),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[str(v) for v in LIVE_INTERVAL_OPTIONS],
+                    translation_key="live_interval",
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_EVENTS, default=options.get(CONF_EVENTS, profile.events)
+            ): BooleanSelector(),
         }
         if is_team:
             schema[vol.Optional(CONF_PLAYERS, default=players_text)] = str

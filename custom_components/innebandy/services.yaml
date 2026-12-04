@@ -1,0 +1,12 @@
+refresh:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: innebandy
+    include_standings:
+      required: false
+      default: false
+      selector:
+        boolean:

@@ -33,5 +33,10 @@
         "default": "mdi:account"
       }
     }
+  },
+  "services": {
+    "refresh": {
+      "service": "mdi:refresh"
+    }
   }
 }

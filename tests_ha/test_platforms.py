@@ -1,0 +1,173 @@
+"""Plattformar, delad klient, schemaläggning och omladdning."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from unittest.mock import AsyncMock
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.innebandy.const import (
+    CONF_LIVE_INTERVAL,
+    CONF_OBJECT_ID,
+    CONF_OBJECT_NAME,
+    CONF_TYPE,
+    DOMAIN,
+    MatchStatus,
+)
+from custom_components.innebandy.shared import DATA_SHARED
+
+from .conftest import make_match
+
+
+def _venue_entry(hass: HomeAssistant, venue_id: int = 222222) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=f"venue_{venue_id}",
+        title="Testhallen",
+        data={
+            CONF_TYPE: "venue",
+            CONF_OBJECT_ID: venue_id,
+            CONF_OBJECT_NAME: "Testhallen",
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _team_entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="team_111111",
+        title="Testlag A P2014B",
+        data={
+            CONF_TYPE: "team",
+            CONF_OBJECT_ID: 111111,
+            CONF_OBJECT_NAME: "Testlag A P2014B",
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_delad_klient_mellan_poster(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    venue = _venue_entry(hass)
+    team = _team_entry(hass)
+
+    assert await hass.config_entries.async_setup(venue.entry_id)
+    assert await hass.config_entries.async_setup(team.entry_id)
+    await hass.async_block_till_done()
+
+    assert venue.runtime_data.coordinator.client is team.runtime_data.coordinator.client
+    assert hass.data[DATA_SHARED].entry_ids == {venue.entry_id, team.entry_id}
+
+    assert await hass.config_entries.async_unload(venue.entry_id)
+    assert hass.data[DATA_SHARED].entry_ids == {team.entry_id}
+
+    assert await hass.config_entries.async_unload(team.entry_id)
+    assert DATA_SHARED not in hass.data
+
+
+async def test_kalender_handelser(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    start = dt_util.utcnow() + timedelta(days=1)
+    mock_api["get_team_matches"].return_value = [
+        make_match(
+            dt=start,
+            home_team="Testlag A",
+            home_team_id=111111,
+            away_team="Testlag B",
+            away_team_id=222222,
+            venue="Testhallen",
+            competition="Testserien",
+        ),
+        make_match(match_id=2, dt=start + timedelta(days=1), cancelled=True),
+    ]
+    entry = _team_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    response = await hass.services.async_call(
+        "calendar",
+        "get_events",
+        {
+            "entity_id": "calendar.testlag_a_p2014b_calendar",
+            "start_date_time": dt_util.utcnow(),
+            "end_date_time": dt_util.utcnow() + timedelta(days=7),
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    events = response["calendar.testlag_a_p2014b_calendar"]["events"]
+    assert [e["summary"] for e in events] == ["Testlag A P2014B – Testlag B"]
+    assert events[0]["location"] == "Testhallen"
+    assert events[0]["description"] == "Testserien"
+
+
+async def test_nasta_match_sensor_och_attribut(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    start = (dt_util.utcnow() + timedelta(days=2)).replace(microsecond=0)
+    mock_api["get_venue_matches"].return_value = [
+        make_match(dt=start, broadcast_url="https://example.invalid/tv")
+    ]
+    entry = _venue_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.testhallen_next_match")
+    assert state is not None
+    assert dt_util.parse_datetime(state.state) == start
+    assert state.attributes["device_class"] == "timestamp"
+    assert state.attributes["broadcast_url"] == "https://example.invalid/tv"
+    assert state.attributes["home_team"] == "Testlag A"
+
+
+async def test_hall_uppdateras_glest_utan_match(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].return_value = []
+    entry = _venue_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.update_interval == timedelta(hours=6)
+
+
+async def test_live_intervall_fran_alternativ(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].return_value = [
+        make_match(status=MatchStatus.IN_PROGRESS, home_score=0, away_score=0)
+    ]
+    entry = _venue_entry(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_LIVE_INTERVAL: 30})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.coordinator.update_interval == timedelta(seconds=30)
+    assert hass.states.get("sensor.testhallen_live_match").state == "0 – 0"
+
+
+async def test_andrade_alternativ_laddar_om(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    entry = _venue_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    first = entry.runtime_data.coordinator
+
+    hass.config_entries.async_update_entry(entry, options={CONF_LIVE_INTERVAL: 60})
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.coordinator is not first
+    assert entry.runtime_data.coordinator.live_interval == 60

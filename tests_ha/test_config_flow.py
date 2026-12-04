@@ -10,6 +10,8 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.innebandy.const import (
+    CONF_EVENTS,
+    CONF_LIVE_INTERVAL,
     CONF_OBJECT_ID,
     CONF_OBJECT_NAME,
     CONF_PLAYERS,
@@ -137,11 +139,14 @@ async def test_options_sasong(
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SEASON_ID: 45}
+        result["flow_id"],
+        {CONF_SEASON_ID: 45, CONF_LIVE_INTERVAL: "120", CONF_EVENTS: False},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_SEASON_ID] == 45
+    assert entry.options[CONF_LIVE_INTERVAL] == 120
+    assert entry.options[CONF_EVENTS] is False
 
 
 async def test_options_spelare_for_lag(
@@ -156,12 +161,24 @@ async def test_options_spelare_for_lag(
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SEASON_ID: 0, CONF_PLAYERS: "abc"}
+        result["flow_id"],
+        {
+            CONF_SEASON_ID: 0,
+            CONF_LIVE_INTERVAL: "60",
+            CONF_EVENTS: True,
+            CONF_PLAYERS: "abc",
+        },
     )
     assert result["errors"] == {CONF_PLAYERS: "invalid_players"}
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SEASON_ID: 0, CONF_PLAYERS: "333333, 444444"}
+        result["flow_id"],
+        {
+            CONF_SEASON_ID: 0,
+            CONF_LIVE_INTERVAL: "60",
+            CONF_EVENTS: True,
+            CONF_PLAYERS: "333333, 444444",
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_PLAYERS] == [333333, 444444]

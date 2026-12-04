@@ -9,10 +9,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from .const import (
+    DETAIL_EVERY,
     MAX_MATCH_LENGTH,
+    NEAR_WINDOW,
+    POLL_INTERVAL_FAR,
+    POLL_INTERVAL_MIN,
+    POLL_INTERVAL_NEAR,
     PRE_MATCH_WINDOW,
     ChangeType,
     EventType,
@@ -21,6 +26,7 @@ from .const import (
 )
 from .models import (
     AttrValue,
+    CalendarEntry,
     GoalEvent,
     IbisData,
     IbisEvent,
@@ -33,7 +39,9 @@ from .models import (
     StandingsRow,
 )
 
-MATCH_DURATION = timedelta(hours=2)
+MATCH_DURATION: Final = timedelta(hours=2)
+# Ställning under pågående match innan något mål registrerats.
+NO_GOALS_SCORE: Final = "0 – 0"
 
 
 # ------------------------------------------------------------ urval
@@ -92,6 +100,47 @@ def is_active(match: Match, now: datetime) -> bool:
     return start <= now <= end
 
 
+def next_update_seconds(
+    matches: Iterable[Match],
+    now: datetime,
+    live_interval: int,
+    near: int = POLL_INTERVAL_NEAR,
+    far: int = POLL_INTERVAL_FAR,
+) -> int:
+    """Sekunder till nästa uppdatering.
+
+    Under aktiv match: live-intervallet. Annars vakna när förfönstret före
+    nästa match börjar, men uppdatera minst var near:e sekund om matchen är
+    inom ett dygn och var far:e sekund annars (för att upptäcka ändringar).
+    """
+    matches = list(matches)
+    if any(is_active(m, now) for m in matches):
+        return live_interval
+    pre = timedelta(seconds=PRE_MATCH_WINDOW)
+    starts = [
+        m.dt - pre
+        for m in matches
+        if m.is_upcoming and m.dt is not None and m.dt - pre > now
+    ]
+    if not starts:
+        return far
+    until = (min(starts) - now).total_seconds()
+    cap = near if until <= NEAR_WINDOW else far
+    return int(max(POLL_INTERVAL_MIN, min(until, cap)))
+
+
+def detail_due(
+    match: Match, previous: Match | None, has_detail: bool, polls_since: int
+) -> bool:
+    """Hämta matchdetaljer? Ja om de saknas, om ställning eller status
+    ändrats, och annars var DETAIL_EVERY:e pollning (för utvisningar)."""
+    if not has_detail or previous is None:
+        return True
+    if previous.score_str != match.score_str or previous.status != match.status:
+        return True
+    return polls_since + 1 >= DETAIL_EVERY
+
+
 def active_competition_ids(matches: Iterable[Match], now: datetime) -> set[int]:
     """Tävlingar med en aktiv match (för snabb polling via livematches)."""
     return {m.competition_id for m in matches if m.competition_id and is_active(m, now)}
@@ -122,6 +171,73 @@ def matches_in_range(
     return result
 
 
+def team_label(name: str, short: str) -> str:
+    """Lagnamn med den extra information kortnamnet ger (t.ex. årskull).
+
+    Kortnamnet används direkt om det innehåller hela namnet, läggs till
+    inom parentes om det säger något annat, och ignoreras om det bara är en
+    del av namnet.
+    """
+    if not short or short.lower() == name.lower():
+        return name
+    if not name or name.lower() in short.lower():
+        return short
+    if short.lower() in name.lower():
+        return name
+    return f"{name} ({short})"
+
+
+def calendar_title(
+    match: Match, team_id: int | None = None, team_name: str | None = None
+) -> str:
+    """Hemmalag – bortalag, med årskull/lagbeteckning när den finns.
+
+    Det bevakade laget visas med namnet från sökträffen (team_name), som
+    är det namn användaren valde.
+    """
+
+    def label(side_id: int | None, name: str, short: str) -> str:
+        if team_name and team_id is not None and side_id == team_id:
+            return team_name
+        return team_label(name, short)
+
+    home = label(match.home_team_id, match.home_team, match.home_team_short)
+    away = label(match.away_team_id, match.away_team, match.away_team_short)
+    return f"{home} – {away}"
+
+
+def calendar_entry(
+    match: Match | None, team_id: int | None = None, team_name: str | None = None
+) -> CalendarEntry | None:
+    """Kalenderhändelse för en match. None om tid saknas."""
+    if match is None or match.dt is None:
+        return None
+    summary = calendar_title(match, team_id, team_name)
+    if match.is_live:
+        summary = f"🔴 {summary}"
+    if match.score_str:
+        summary = f"{summary} ({match.score_str})"
+    parts = [match.competition] if match.competition else []
+    class_name = match.age_category or match.category
+    if class_name and class_name.lower() not in match.competition.lower():
+        parts.append(class_name)
+    description = " · ".join(parts)
+    return CalendarEntry(
+        start=match.dt,
+        end=match.dt + MATCH_DURATION,
+        summary=summary,
+        description=description,
+        location=match.venue,
+    )
+
+
+def entries_in_range(
+    entries: tuple[CalendarEntry, ...], start: datetime, end: datetime
+) -> list[CalendarEntry]:
+    """Kalenderhändelser som överlappar [start, end]."""
+    return [e for e in entries if e.start <= end and e.end >= start]
+
+
 def pick_current_season(raw: Any) -> int | None:
     """Välj aktuell säsong ur /public/seasons.
 
@@ -145,6 +261,40 @@ def parse_player_ids(text: str) -> list[int] | None:
     if not all(t.isdigit() and int(t) > 0 for t in tokens):
         return None
     return sorted({int(t) for t in tokens})
+
+
+def filter_search_results(
+    results: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """Behåll träffar där alla ord i söktexten finns i namnet eller det
+    relaterade objektet (t.ex. förening). Ger filtret inget används API:ets
+    träffar som de är – API:et har redan sökt."""
+    words = [w for w in query.lower().split() if w]
+
+    def text(result: dict[str, Any]) -> str:
+        return " ".join(
+            str(result.get(key) or "") for key in ("Name", "SecondaryObjectName")
+        ).lower()
+
+    matching = [r for r in results if all(w in text(r) for w in words)]
+    return matching or results
+
+
+def search_label(result: Mapping[str, Any], match_count: int | None) -> str:
+    """Etikett för en sökträff i config flow.
+
+    Flera hallar kan heta likadant, så etiketten visar även relaterat
+    objekt (t.ex. ort eller förening), antal matcher i säsongen och ID.
+    """
+    name = str(result.get("Name") or result.get("ObjectID"))
+    parts = [name]
+    secondary = result.get("SecondaryObjectName")
+    if isinstance(secondary, str) and secondary.strip() and secondary != name:
+        parts.append(f"– {secondary.strip()}")
+    if match_count is not None:
+        parts.append(f"({match_count})")
+    parts.append(f"#{result.get('ObjectID')}")
+    return " ".join(parts)
 
 
 # ----------------------------------------------------------- attribut
@@ -267,6 +417,7 @@ def build_ibis_data(
     now: datetime,
     *,
     team_id: int | None = None,
+    team_name: str | None = None,
     details: Mapping[int, MatchDetail] | None = None,
     standings: Mapping[int, Standings] | None = None,
     players: Mapping[int, PlayerStats] | None = None,
@@ -289,6 +440,14 @@ def build_ibis_data(
         live_match=live,
         next_match=nxt,
         upcoming_count=len(upcoming),
+        live_value=(live.score_str or NO_GOALS_SCORE) if live else None,
+        current_entry=calendar_entry(live or nxt, team_id, team_name),
+        calendar_entries=tuple(
+            entry
+            for m in matches
+            if not m.cancelled
+            and (entry := calendar_entry(m, team_id, team_name)) is not None
+        ),
         last_match=last,
         last_outcome=outcome(last, team_id),
         next_attributes=match_attributes(nxt),
@@ -306,7 +465,10 @@ def build_ibis_data(
             cid: standings_attributes(table, own_rows.get(cid))
             for cid, table in standings.items()
         },
+        standings_values={cid: row.position for cid, row in own_rows.items()},
         players=players,
+        player_values={pid: p.points for pid, p in players.items()},
+        player_pictures={pid: p.image_url for pid, p in players.items() if p.image_url},
         player_attributes={pid: player_attributes(p) for pid, p in players.items()},
     )
 
@@ -326,34 +488,38 @@ def _event_time(minute: int, second: int) -> str:
     return f"{minute:02d}:{second:02d}"
 
 
+def _goal_event(
+    match: Match,
+    goal: GoalEvent,
+    event_type: EventType,
+    player: str,
+    player_id: int | None,
+) -> IbisEvent:
+    return IbisEvent(
+        type=event_type,
+        match=match.title,
+        match_id=match.match_id,
+        score=f"{goal.home_goals} – {goal.away_goals}",
+        period=goal.period,
+        time=_event_time(goal.minute, goal.second),
+        event_id=goal.event_id,
+        player=player,
+        player_id=player_id,
+        team=goal.team_name,
+    )
+
+
 def goal_events(match: Match, goals: Iterable[GoalEvent]) -> list[IbisEvent]:
     """Ett event för målskytten och ett för assisterande spelare (om någon)."""
     result: list[IbisEvent] = []
     for goal in goals:
-        common: dict[str, Any] = {
-            "match": match.title,
-            "match_id": match.match_id,
-            "score": f"{goal.home_goals} – {goal.away_goals}",
-            "period": goal.period,
-            "time": _event_time(goal.minute, goal.second),
-            "event_id": goal.event_id,
-            "team": goal.team_name,
-        }
         result.append(
-            IbisEvent(
-                type=EventType.GOAL,
-                player=goal.scorer_name,
-                player_id=goal.scorer_id,
-                **common,
-            )
+            _goal_event(match, goal, EventType.GOAL, goal.scorer_name, goal.scorer_id)
         )
         if goal.assist_name:
             result.append(
-                IbisEvent(
-                    type=EventType.ASSIST,
-                    player=goal.assist_name,
-                    player_id=goal.assist_id,
-                    **common,
+                _goal_event(
+                    match, goal, EventType.ASSIST, goal.assist_name, goal.assist_id
                 )
             )
     return result
@@ -378,7 +544,7 @@ def penalty_events(match: Match, penalties: Iterable[PenaltyEvent]) -> list[Ibis
     ]
 
 
-_STATUS_EVENTS: dict[tuple[MatchStatus, MatchStatus], EventType] = {
+_STATUS_EVENTS: Final[dict[tuple[MatchStatus, MatchStatus], EventType]] = {
     (MatchStatus.PLANNED, MatchStatus.IN_PROGRESS): EventType.MATCH_STARTED,
     (MatchStatus.UNKNOWN, MatchStatus.IN_PROGRESS): EventType.MATCH_STARTED,
     (MatchStatus.IN_PROGRESS, MatchStatus.INTERMISSION): EventType.PERIOD_ENDED,

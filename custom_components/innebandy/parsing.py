@@ -6,7 +6,7 @@ Separerad från api.py så att den kan testas utan nätverksbibliotek.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from .const import CURRENT_SEASON_ID, MatchStatus
@@ -25,7 +25,10 @@ from .models import (
 # tiden är svensk lokal tid. Normaliseras alltid till UTC så att
 # jämförelser mot datetime.utcnow()/dt_util.utcnow() aldrig kraschar
 # på naive-vs-aware (TypeError).
-API_TIMEZONE = ZoneInfo("Europe/Stockholm")
+# ZoneInfo läses från disk en gång när modulen importeras. HA importerar
+# integrationer utanför event-loopen, så det blockerar inte. Modulen ska vara
+# fri från homeassistant-importer, därför inte dt_util.get_time_zone().
+API_TIMEZONE: Final = ZoneInfo("Europe/Stockholm")
 
 
 def parse_match(raw: dict[str, Any]) -> Match:
@@ -71,6 +74,11 @@ def parse_match(raw: dict[str, Any]) -> Match:
         spectators=_optional_id(raw.get("Spectators")),
         venue_latitude=_optional_float(raw.get("VenueLatitude")),
         venue_longitude=_optional_float(raw.get("VenueLongitude")),
+        venue_id=_optional_id(raw.get("VenueID")),
+        home_team_short=str(raw.get("HomeTeamShortName") or "").strip(),
+        away_team_short=str(raw.get("AwayTeamShortName") or "").strip(),
+        age_category=str(raw.get("AgeCategoryName") or "").strip(),
+        category=str(raw.get("CategoryName") or "").strip(),
         period_scores=tuple(
             (_int(r.get("GoalsHomeTeam")), _int(r.get("GoalsAwayTeam")))
             for r in periods
@@ -228,10 +236,14 @@ def parse_goal_events(raw_match: Any) -> list[GoalEvent]:
 
 
 def parse_standings(raw: Any, competition_id: int, competition: str) -> Standings:
-    """Tabell ur competitions/{id}/standings."""
-    rows_raw = raw.get("StandingsRows") if isinstance(raw, dict) else None
+    """Tabell ur competitions/{id}/standings.
+
+    Specen anger ett objekt med StandingsRows, men svaret kan också vara en
+    lista – av rader eller av tabeller (t.ex. en per grupp). Alla former
+    tolkas; rader från flera tabeller slås ihop.
+    """
     rows: list[StandingsRow] = []
-    for row in rows_raw or []:
+    for row in _standings_rows(raw):
         if not isinstance(row, dict) or not _optional_id(row.get("TeamID")):
             continue
         played = _int(row.get("PlayedMatchesHome")) + _int(row.get("PlayedMatchesAway"))
@@ -256,6 +268,25 @@ def parse_standings(raw: Any, competition_id: int, competition: str) -> Standing
         )
     rows.sort(key=lambda r: (r.position or 999, r.team_name))
     return Standings(competition_id, competition, tuple(rows))
+
+
+def _standings_rows(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, dict):
+        if "StandingsRows" in raw:
+            return [r for r in raw.get("StandingsRows") or [] if isinstance(r, dict)]
+        for key in ("Standings", "Groups", "Tables"):
+            if isinstance(raw.get(key), list):
+                return _standings_rows(raw[key])
+        return []
+    if isinstance(raw, list):
+        rows: list[dict[str, Any]] = []
+        for item in raw:
+            if isinstance(item, dict) and "TeamID" in item:
+                rows.append(item)
+            else:
+                rows.extend(_standings_rows(item))
+        return rows
+    return []
 
 
 def parse_player_stats(raws: list[Any], player_ids: set[int]) -> dict[int, PlayerStats]:

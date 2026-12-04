@@ -9,7 +9,7 @@ from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, TypeVar
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -21,7 +21,8 @@ from .const import (
     EVENT_MATCH_CHANGED,
     EVENT_MATCH_EVENT,
     POLL_INTERVAL_IDLE,
-    POLL_INTERVAL_LIVE,
+    POLL_INTERVAL_NEAR,
+    POLL_PROFILES,
     SEASON_AUTO,
     SLOW_REFRESH_INTERVAL,
     ObjectType,
@@ -31,10 +32,12 @@ from .models import IbisData, IbisEvent, Match, MatchDetail, PlayerStats, Standi
 from .summaries import (
     active_competition_ids,
     build_ibis_data,
+    detail_due,
     goal_events,
     is_active,
     merge_by_id,
     newly_finished,
+    next_update_seconds,
     penalty_events,
     schedule_changes,
     status_events,
@@ -73,6 +76,8 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         object_name: str,
         season_id: int = SEASON_AUTO,
         players: frozenset[int] = frozenset(),
+        live_interval: int | None = None,
+        events_enabled: bool | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -89,6 +94,12 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._season_option = season_id
         self.season_id = season_id or CURRENT_SEASON_ID
         self.player_ids = players
+        self.profile = POLL_PROFILES[object_type]
+        self.live_interval = live_interval or self.profile.live_interval
+        self.events_enabled = (
+            self.profile.events if events_enabled is None else events_enabled
+        )
+        self._polls_since_detail: dict[int, int] = {}
         self._not_found_issue_id = f"object_not_found_{entry.entry_id}"
 
         self._last_full_fetch = 0.0
@@ -151,7 +162,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
 
         ir.async_delete_issue(self.hass, DOMAIN, self._not_found_issue_id)
 
-        await self._update_details(matches)
+        await self._update_details(previous, matches)
         if self._slow_due(previous, matches):
             await self._update_slow_data()
 
@@ -159,6 +170,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             matches,
             now,
             team_id=self.team_id,
+            team_name=self.object_name if self.team_id is not None else None,
             details=self._details,
             standings=self._standings,
             players=self._player_stats,
@@ -166,7 +178,9 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._fire_events(previous, matches)
 
         active = any(is_active(m, now) for m in matches)
-        interval = POLL_INTERVAL_LIVE if active else POLL_INTERVAL_IDLE
+        interval = next_update_seconds(
+            matches, now, self.live_interval, self.profile.near, self.profile.far
+        )
         self.update_interval = timedelta(seconds=interval)
         _LOGGER.debug(
             "%s: %d matcher, %d kommande, live=%s, aktiv=%s, %d anrop, nästa om %ds",
@@ -183,15 +197,22 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
     async def _fetch_matches(
         self, previous: tuple[Match, ...], now: datetime
     ) -> list[Match]:
-        """Full hämtning, eller för lag: bara livematches kring/under match.
+        """Full hämtning, eller kring/under match bara livematches för de
+        aktiva tävlingarna (filtrerat på lag eller hall).
 
-        Full hämtning görs ändå om en pågående match försvunnit ur
-        livematches eller om förra fulla hämtningen är äldre än 15 min.
+        Full hämtning görs ändå om en aktiv match saknar tävlings-ID, om en
+        pågående match försvunnit ur livematches eller om förra fulla
+        hämtningen är äldre än 15 minuter.
         """
-        stale = time.monotonic() - self._last_full_fetch > POLL_INTERVAL_IDLE
+        stale = time.monotonic() - self._last_full_fetch > self.profile.full_fetch
+        active = [m for m in previous if is_active(m, now)]
         active_ids = active_competition_ids(previous, now)
-        if self.team_id is not None and previous and active_ids and not stale:
-            fresh = await self.client.get_live_matches(active_ids, self.team_id)
+        if active and not stale and all(m.competition_id for m in active):
+            fresh = await self.client.get_live_matches(
+                active_ids,
+                team_id=self.team_id,
+                venue_id=self._object_id if self.team_id is None else None,
+            )
             fresh_ids = {m.match_id for m in fresh}
             if all(m.match_id in fresh_ids for m in previous if m.is_live):
                 _LOGGER.debug("Snabbpolling: %d tävling(ar)", len(active_ids))
@@ -208,28 +229,59 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._last_full_fetch = time.monotonic()
         return matches
 
-    async def _update_details(self, matches: list[Match]) -> None:
-        """Matchdetaljer för pågående matcher. Fel behåller gamla detaljer."""
-        live = [m for m in matches if m.is_live]
+    async def _update_details(
+        self, previous: tuple[Match, ...], matches: list[Match]
+    ) -> None:
+        """Matchdetaljer för pågående matcher, bara när något kan ha hänt.
+
+        Hämtas om detaljer saknas, om ställning eller status ändrats, och
+        annars var DETAIL_EVERY:e pollning. Avstängt om händelser är av.
+        Fel behåller gamla detaljer.
+        """
+        live = [m for m in matches if m.is_live] if self.events_enabled else []
         live_ids = {m.match_id for m in live}
         self._details = {k: v for k, v in self._details.items() if k in live_ids}
+        self._polls_since_detail = {
+            k: v for k, v in self._polls_since_detail.items() if k in live_ids
+        }
+        before = {m.match_id: m for m in previous}
+        due = [
+            m
+            for m in live
+            if detail_due(
+                m,
+                before.get(m.match_id),
+                m.match_id in self._details,
+                self._polls_since_detail.get(m.match_id, 0),
+            )
+        ]
+        due_ids = {m.match_id for m in due}
+        for m in live:
+            if m.match_id not in due_ids:
+                self._polls_since_detail[m.match_id] = (
+                    self._polls_since_detail.get(m.match_id, 0) + 1
+                )
         results = await asyncio.gather(
-            *(self.client.get_match_detail(m.match_id) for m in live),
+            *(self.client.get_match_detail(m.match_id) for m in due),
             return_exceptions=True,
         )
-        for match, result in zip(live, results, strict=True):
+        for match, result in zip(due, results, strict=True):
             if isinstance(result, BaseException):
                 _LOGGER.debug("Matchdetaljer saknas: %s", type(result).__name__)
             else:
                 self._details[match.match_id] = result
+                self._polls_since_detail[match.match_id] = 0
 
     def _slow_due(self, previous: tuple[Match, ...], matches: list[Match]) -> bool:
         if self.team_id is None:
             return False
         if self._slow_fetched_at is None:
             return True
-        if time.monotonic() - self._slow_fetched_at > SLOW_REFRESH_INTERVAL:
+        elapsed = time.monotonic() - self._slow_fetched_at
+        if elapsed > SLOW_REFRESH_INTERVAL:
             return True
+        if not self._standings and elapsed > POLL_INTERVAL_NEAR:
+            return True  # förra hämtningen gav inga tabeller: försök igen
         return newly_finished(previous, matches)
 
     async def _update_slow_data(self) -> None:
@@ -275,8 +327,18 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             _LOGGER.debug("Hämtning misslyckades: %s", type(err).__name__)
             return None
 
+    async def async_refresh_now(self, include_standings: bool = False) -> None:
+        """Uppdatera direkt (tjänsten innebandy.refresh).
+
+        include_standings tvingar även fram tabell och spelarstatistik.
+        """
+        if include_standings:
+            self._slow_fetched_at = None
+        await self.async_refresh()
+
     # ------------------------------------------------------------ events
 
+    @callback
     def _fire_events(self, previous: tuple[Match, ...], matches: list[Match]) -> None:
         """Skicka nya händelser på eventbussen (inte vid första uppdateringen)."""
         first_update = self.data is None
@@ -295,6 +357,11 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             events += goal_events(match, new_goals) + penalty_events(
                 match, new_penalties
             )
+        # Behåll bara ID:n för matcher som fortfarande pågår, så att mängden
+        # inte växer över säsongen.
+        live_ids = {g.event_id for d in self._details.values() for g in d.goals}
+        live_ids |= {p.event_id for d in self._details.values() for p in d.penalties}
+        self._seen_event_ids &= live_ids
         if first_update:
             return
 
@@ -307,6 +374,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         if events or changes:
             _LOGGER.debug("%d match-event, %d ändringar", len(events), len(changes))
 
+    @callback
     def _create_not_found_issue(self) -> None:
         """Repairs-issue när hallen/laget inte hittas (kräver användaråtgärd)."""
         ir.async_create_issue(

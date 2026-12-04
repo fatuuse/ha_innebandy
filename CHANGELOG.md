@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.1.1] - 2026-12-04
+### Tillagt
+- Tjänsten `innebandy.refresh` (uppdatera direkt, en eller alla poster, valfritt med tabell och spelarstatistik); översatta fel vid okänd eller ej laddad post
+- `examples/dashboard_kort.yaml`: Markdown-kort med nästa och pågående match, senaste resultat, tabell och knapp för uppdatering
+- HA-tester för tjänsten (`tests_ha/test_services.py`)
+- HA-tester (`tests_ha/test_platforms.py`): delad klient, kalenderhändelser via `calendar.get_events`, sensorattribut, schemaläggning för hallar, live-intervall från alternativ och omladdning vid ändrade alternativ
+- Tabellsensorer läggs till automatiskt för tävlingar som tillkommer under säsongen (ingen omladdning)
+- Testtäckningsrapport i CI-jobbet `pytest-ha`
+- Kalender: lagbeteckning (t.ex. årskull) i rubriken via lagets kortnamn; det bevakade laget visas med namnet från sökträffen. Åldersklass läggs till i beskrivningen
+- Debuglogg visar lagfälten i första matchen (namn, kortnamn, åldersklass, kategori)
+
+### Färre anrop
+- En API-klient delas mellan alla Innebandy-poster: ett token och en handshake för alla, och samma GET inom 20 sekunder (eller samtidigt) görs bara en gång
+- Token-förnyelse skyddas med lås, så samtidiga poster inte hämtar var sitt token
+- Hallar uppdateras glesare än lag: var 6:e timme (var 3:e om match inom ett dygn), live-intervall 2 min och matchhändelser av som standard, full hämtning under match var 30:e minut
+- Uppdatering schemaläggs efter nästa match: var 3:e timme, varje timme om nästa match är inom ett dygn, och väckning när förfönstret före avspark börjar (tidigare var 15:e minut)
+- Tabell och spelarstatistik hämtas bara vid start och efter slutsignal (reserv en gång per dygn; nytt försök efter en timme om ingen tabell kom)
+- Matchdetaljer hämtas bara vid ändrad ställning eller status, och annars var 3:e uppdatering
+- Nytt alternativ: uppdateringsintervall under match (30 s, 60 s, 2 min; standard 60 s)
+- Nytt alternativ: matchhändelser på/av – av ger inga detaljanrop under match
+- Hallar använder `livematches` (filtrerat på hall) kring och under match i stället för hela säsongens lista
+
+### Ändrat (projektregler)
+- Lagsökning: alla ord i söktexten ska finnas i namnet eller föreningen (i stället för hela texten i namnet); ger filtret inget visas API:ets träffar
+- Listan över skickade händelser rensas till pågående matcher (växer inte över säsongen)
+- mypy `strict`: hela paketet kontrolleras i `pytest-ha` (med Home Assistants typer), moduler utan HA i quality-jobbet
+- **Senaste utfall** är avstängd som standard (finns även som attribut `outcome` på Senaste resultat)
+- Inga beräkningar i properties: kalenderhändelser, live-värde, tabellplacering, spelarpoäng och spelarbild förberäknas i `IbisData`
+- Pågående match utan mål visar `0 – 0` i stället för den oöversatta texten `live`
+- Tabell- och spelarsensorer använder `entity_description`
+- `Final` på alla modulkonstanter, `@callback` på synkrona coordinator-metoder, `PARALLEL_UPDATES = 0`
+- `Any` borttaget där exakta typer finns (kvar endast för rå JSON och HA:s `user_input`)
+- `quality_scale.yaml` med status per regel; avsnitt "Ta bort" i README
+
+### Fixat
+- Tabell tolkas även när svaret är en lista (rader eller grupper) – tidigare blev det 0 tabeller trots HTTP 200
+- Debuglogg visar svarets form och antal tolkade rader för tabell och spelarstatistik
+- Config flow: sökträffar med samma namn går att skilja åt – visar relaterat objekt, antal matcher i säsongen (hallar) och ID; hallar med flest matcher först
+- Oväntat svar (inte en lista) från hallens matcher ger fel i stället för tyst 0 matcher
+- Debuglogg visar svarets form (antal poster eller nycklar) för hall- och tävlingsmatcher
+
 ## [0.1.0] - 2026-12-03
 ### Fixat
 - `MatchStatus` följer API-specen: 2 = pågår, 3 = periodpaus. Tidigare räknades bara 3 som live och pågående matcher (2) blev okända

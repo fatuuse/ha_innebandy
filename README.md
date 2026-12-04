@@ -13,6 +13,10 @@ kalender och sensorer i Home Assistant.
 3. Inställningar → Enheter & tjänster → Lägg till integration → **Innebandy**.
 4. Välj hall eller lag och sök på namnet.
 
+## Ta bort
+Inställningar → Enheter & tjänster → Innebandy → ⋮ → *Ta bort*. Avinstallera
+sedan via HACS och starta om Home Assistant.
+
 ## Vad den gör
 **Kalender** per hall eller lag med alla matcher för säsongen.
 
@@ -39,14 +43,26 @@ tävling under säsongen kräver omladdning av integrationen.
 
 Händelser som redan fanns när Home Assistant startade skickas inte.
 
-**Uppdatering**
-- Matcher var 15:e minut. Från 30 minuter före avspark och under match var
-  30:e sekund – för lag bara via `livematches` för den aktuella tävlingen.
-- Mål, utvisningar och skott för pågående matcher.
-- Tabell och spelarstatistik var 6:e timme och direkt efter slutsignal.
+**Tjänst**
+- `innebandy.refresh`: uppdatera direkt. Valfritt: `config_entry_id` (en
+  post, annars alla) och `include_standings: true` (även tabell och
+  spelarstatistik). Användbart i en knapp eller automation strax före match.
 
-**Alternativ** (kugghjulet): säsongs-ID (0 = automatiskt) och, för lag,
-spelar-ID:n att följa. Byt hall/lag: ⋮ → *Konfigurera om*.
+**Uppdatering**
+- Utan match i närheten: lag var 3:e timme (varje timme om nästa match är
+  inom ett dygn), hallar var 6:e timme (var 3:e). Integrationen vaknar när
+  förfönstret 30 minuter före avspark börjar.
+- Kring och under match: enligt valt intervall (30 s, 60 s eller 2 min;
+  standard 60 s för lag och 2 min för hallar) via
+  `livematches` för den aktuella tävlingen, med en full hämtning var 15:e
+  minut.
+- Mål, utvisningar och skott: när ställning eller status ändras, och annars
+  var 3:e uppdatering. Kan stängas av (av som standard för hallar).
+- Tabell och spelarstatistik: vid start och direkt efter slutsignal.
+
+**Alternativ** (kugghjulet): säsongs-ID (0 = automatiskt), uppdateringsintervall
+under match, matchhändelser på/av och, för lag, spelar-ID:n att följa.
+Byt hall/lag: ⋮ → *Konfigurera om*.
 
 Exempel på automationer finns i `examples/`.
 
@@ -70,5 +86,5 @@ Matchtider från API:et saknar tidszon och tolkas som svensk lokal tid
       custom_components.innebandy: debug
   ```
 - **Diagnostik:** ⋮ → *Ladda ned diagnostik*. Innehåller status för
-  coordinator och autentisering, API-räknare (anrop, retries, fel, senaste status)
+  coordinator och autentisering, API-räknare (anrop, retries, fel, senaste status, cacheträffar; gemensamma för alla poster)
   och antal matcher per status – inga namn, ID:n eller hemligheter.

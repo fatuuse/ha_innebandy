@@ -38,6 +38,8 @@ async def async_get_config_entry_diagnostics(
                 repr(coordinator.last_exception) if coordinator.last_exception else None
             ),
             "update_interval_s": interval.total_seconds() if interval else None,
+            "live_interval_s": coordinator.live_interval,
+            "events_enabled": coordinator.events_enabled,
         },
         "auth": {
             "signing_available": auth.signing_available,
@@ -46,7 +48,8 @@ async def async_get_config_entry_diagnostics(
                 auth.token_expires_at.isoformat() if auth.token_expires_at else None
             ),
         },
-        "api_stats": asdict(client.stats),
+        # Delad klient: räknarna gäller alla Innebandy-poster tillsammans.
+        "api_stats_shared": asdict(client.stats),
         "data": {
             "match_count": len(data.matches) if data else 0,
             "upcoming_count": data.upcoming_count if data else 0,
