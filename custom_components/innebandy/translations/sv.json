@@ -126,6 +126,9 @@
       },
       "player": {
         "name": "{player}"
+      },
+      "squad": {
+        "name": "Trupp"
       }
     }
   },

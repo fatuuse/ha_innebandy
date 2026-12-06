@@ -11,6 +11,7 @@ from custom_components.innebandy.parsing import (
     parse_matches,
     parse_player_stats,
     parse_standings,
+    parse_team_info,
 )
 
 RAW_MATCH = {
@@ -263,3 +264,52 @@ def test_parse_standings_tal_lista_av_rader_och_grupper():
     for table in (as_rows, as_groups, nested):
         assert [r.team_id for r in table.rows] == [1, 2]
     assert parse_standings({"x": 1}, 1, "S").rows == ()
+
+
+def test_parse_match_tar_bort_mellanslag_i_lagnamn():
+    match = parse_match(dict(RAW_MATCH, HomeTeam="Testlag A ", AwayTeam=" Testlag B "))
+    assert (match.home_team, match.away_team) == ("Testlag A", "Testlag B")
+
+
+def test_parse_team_info_utan_kansliga_falt():
+    raw = {
+        "Competitions": [{"CompetitionID": 900001, "Name": "Testserien"}],
+        "Players": [
+            {
+                "Name": "Spelare Två",
+                "ShirtNo": 12,
+                "Age": 11,
+                "BirthYear": 2015,
+                "PersonID": 5,
+                "ImageUrl": "x.png",
+                "Goals": 1,
+            },
+            {"Name": "Spelare Test", "ShirtNo": 7, "Captain": True, "Position": "C"},
+            {"Name": "Utan nummer"},
+        ],
+        "TeamPersons": [
+            {
+                "Name": "Ledare Test",
+                "RoleName": "Tränare",
+                "PersonalIdentityNumber": "PNR-TEST",
+                "MobilePhone": "TEL-TEST",
+                "Email": "x@example.invalid",
+            },
+        ],
+    }
+
+    info = parse_team_info(raw)
+
+    assert info.competitions == {900001: "Testserien"}
+    assert [p.name for p in info.players] == [
+        "Spelare Test",
+        "Spelare Två",
+        "Utan nummer",
+    ]
+    assert info.players[0].captain
+    assert [(lead.name, lead.role) for lead in info.leaders] == [
+        ("Ledare Test", "Tränare")
+    ]
+    text = repr(info)
+    for secret in ("2015", "PNR-TEST", "TEL-TEST", "example.invalid", "x.png"):
+        assert secret not in text

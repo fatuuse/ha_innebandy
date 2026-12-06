@@ -6,15 +6,17 @@ from dataclasses import asdict
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import async_get_integration
 
 from .auth import IbisAuth
-from .const import CONF_SEASON_ID, SEASON_AUTO, MatchStatus
+from .const import CONF_SEASON_ID, DOMAIN, SEASON_AUTO, MatchStatus
 from .runtime import InnebandyConfigEntry
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: InnebandyConfigEntry
 ) -> dict[str, Any]:
+    integration = await async_get_integration(hass, DOMAIN)
     coordinator = entry.runtime_data.coordinator
     client = coordinator.client
     auth: IbisAuth = client.auth
@@ -26,6 +28,7 @@ async def async_get_config_entry_diagnostics(
         status_counts[match.status.name] += 1
 
     return {
+        "integration_version": str(integration.version),
         "entry": {
             "version": entry.version,
             "object_type": str(coordinator.object_type),
@@ -63,6 +66,7 @@ async def async_get_config_entry_diagnostics(
             "has_own_standings_row": bool(data and data.own_rows),
             "players_configured": len(coordinator.player_ids),
             "players_found": len(data.players) if data else 0,
+            "squad_count": data.squad_count if data else None,
             "has_last_match": bool(data and data.last_match),
         },
     }

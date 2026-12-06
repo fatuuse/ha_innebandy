@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -37,9 +38,10 @@ async def test_refresh_alla_poster(
 ) -> None:
     venue = _entry(hass, "venue", 222222)
     team = _entry(hass, "team", 111111)
+    # Första async_setup startar integrationen, och HA laddar då alla poster.
     assert await hass.config_entries.async_setup(venue.entry_id)
-    assert await hass.config_entries.async_setup(team.entry_id)
     await hass.async_block_till_done()
+    assert team.state is ConfigEntryState.LOADED
     venue_calls = mock_api["get_venue_matches"].await_count
     team_calls = mock_api["get_team_matches"].await_count
 

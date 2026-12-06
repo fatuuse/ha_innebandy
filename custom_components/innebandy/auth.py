@@ -135,7 +135,7 @@ class IbisAuth:
         """Bearer-header + X-Signature/X-Timestamp/X-Nonce för ett anrop.
 
         method  HTTP-verb versalt
-        path    hela pathname+query, t.ex. "/v2/api/public/venues/1254"
+        path    hela pathname+query, t.ex. "/v2/api/public/venues/222222"
         body    exakt request-body som text, "" för GET
         """
         headers = self.get_headers()

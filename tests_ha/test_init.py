@@ -38,6 +38,7 @@ from custom_components.innebandy.models import (
     MatchDetail,
     Standings,
     StandingsRow,
+    TeamInfo,
 )
 
 from .conftest import make_match
@@ -236,7 +237,10 @@ async def test_lag_tabell_spelare_och_senaste_resultat(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.testlag_a_last_result").state == "4 – 2"
+    assert (
+        hass.states.get("sensor.testlag_a_last_result").state
+        == "Testlag A 4 – 2 Testlag B"
+    )
     last = hass.states.get("sensor.testlag_a_last_result")
     assert last.attributes["outcome"] == "win"
     # Senaste utfall är avstängd som standard.
@@ -247,6 +251,21 @@ async def test_lag_tabell_spelare_och_senaste_resultat(
     standings = hass.states.get("sensor.testlag_a_standings_testserien")
     assert standings.state == "1"
     assert standings.attributes["points"] == 9
+    squad = hass.states.get("sensor.testlag_a_squad")
+    assert squad.state == "2"
+    assert squad.attributes["players"][0] == {
+        "name": "Spelare Test",
+        "number": 7,
+        "position": "Center",
+        "captain": True,
+        "matches": 3,
+        "goals": 4,
+        "assists": 2,
+        "points": 6,
+    }
+    assert squad.attributes["leaders"] == [
+        {"name": "Ledare Test", "role": "Huvudtränare"}
+    ]
     player = hass.states.get("sensor.testlag_a_spelare_test")
     assert player.state == "6"
     assert player.attributes["goals"] == 4
@@ -271,10 +290,9 @@ async def test_ny_tavling_ger_ny_tabellsensor(
     await hass.async_block_till_done()
     assert hass.states.get("sensor.testlag_a_standings_testserien") is not None
 
-    mock_api["team_competitions"].return_value = {
-        900001: "Testserien",
-        900002: "Testcupen",
-    }
+    mock_api["team_info"].return_value = TeamInfo(
+        competitions={900001: "Testserien", 900002: "Testcupen"}
+    )
     coordinator = entry.runtime_data.coordinator
     coordinator._slow_fetched_at = None  # tvinga hämtning av tabeller
     await _refresh(hass, entry)

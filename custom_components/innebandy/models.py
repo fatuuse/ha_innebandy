@@ -11,7 +11,8 @@ from datetime import datetime
 
 from .const import LIVE_STATUSES, ChangeType, EventType, MatchStatus, Outcome
 
-AttrValue = str | int | float | bool | list[str] | list[dict[str, str | int]] | None
+AttrRow = dict[str, str | int | bool | None]
+AttrValue = str | int | float | bool | list[str] | list[AttrRow] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,37 @@ class PlayerStats:
 
 
 @dataclass(frozen=True, slots=True)
+class SquadPlayer:
+    """En spelare i truppen. Medvetet utan ålder, födelseår, bild och ID:n."""
+
+    name: str
+    number: int | None
+    position: str
+    captain: bool
+    matches: int
+    goals: int
+    assists: int
+    points: int
+
+
+@dataclass(frozen=True, slots=True)
+class TeamLeader:
+    """En ledare. Bara namn och roll – aldrig personnummer eller kontaktuppgifter."""
+
+    name: str
+    role: str
+
+
+@dataclass(frozen=True, slots=True)
+class TeamInfo:
+    """Lagobjektet från seasons/{s}/teams/{t}, tolkat."""
+
+    competitions: dict[int, str]
+    players: tuple[SquadPlayer, ...] = ()
+    leaders: tuple[TeamLeader, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class IbisEvent:
     """Data för ett innebandy_match_event."""
 
@@ -248,6 +280,7 @@ class IbisData:
     current_entry: CalendarEntry | None = None
     calendar_entries: tuple[CalendarEntry, ...] = ()
     last_match: Match | None = None
+    last_value: str | None = None
     last_outcome: Outcome | None = None
     next_attributes: dict[str, AttrValue] = field(default_factory=dict)
     live_attributes: dict[str, AttrValue] = field(default_factory=dict)
@@ -264,3 +297,5 @@ class IbisData:
     player_values: dict[int, int] = field(default_factory=dict)
     player_pictures: dict[int, str] = field(default_factory=dict)
     player_attributes: dict[int, dict[str, AttrValue]] = field(default_factory=dict)
+    squad_count: int | None = None
+    squad_attributes: dict[str, AttrValue] = field(default_factory=dict)
