@@ -59,9 +59,11 @@ async def test_delad_klient_mellan_poster(
     venue = _venue_entry(hass)
     team = _team_entry(hass)
 
+    # Första async_setup startar integrationen, och HA laddar då alla poster.
     assert await hass.config_entries.async_setup(venue.entry_id)
-    assert await hass.config_entries.async_setup(team.entry_id)
     await hass.async_block_till_done()
+    assert venue.state is ConfigEntryState.LOADED
+    assert team.state is ConfigEntryState.LOADED
 
     assert venue.runtime_data.coordinator.client is team.runtime_data.coordinator.client
     assert hass.data[DATA_SHARED].entry_ids == {venue.entry_id, team.entry_id}

@@ -16,8 +16,11 @@ from custom_components.innebandy.models import (
     Match,
     MatchDetail,
     PlayerStats,
+    SquadPlayer,
     Standings,
     StandingsRow,
+    TeamInfo,
+    TeamLeader,
 )
 
 pytest_plugins = "pytest_homeassistant_custom_component"
@@ -71,6 +74,16 @@ def mock_api() -> Generator[dict[str, AsyncMock]]:
         "get_match_detail": AsyncMock(return_value=MatchDetail()),
         "get_live_matches": AsyncMock(return_value=[]),
         "team_competitions": AsyncMock(return_value={900001: "Testserien"}),
+        "team_info": AsyncMock(
+            return_value=TeamInfo(
+                competitions={900001: "Testserien"},
+                players=(
+                    SquadPlayer("Spelare Test", 7, "Center", True, 3, 4, 2, 6),
+                    SquadPlayer("Spelare Två", 12, "Back", False, 3, 0, 1, 1),
+                ),
+                leaders=(TeamLeader("Ledare Test", "Huvudtränare"),),
+            )
+        ),
         "get_standings": AsyncMock(
             return_value=Standings(
                 900001,
