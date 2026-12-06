@@ -1,5 +1,6 @@
 """Tester för live/nästa-match-beräkning i summaries.py.
 
+from dataclasses import replace
 Ren logik, inga HA- eller nätverksberoenden – detta är den kod som
 tidigare låg i entity-properties och flyttades hit för att bli testbar.
 """
@@ -442,12 +443,12 @@ def test_calendar_entry_visar_lag_och_klass():
 
     entry = summaries.calendar_entry(match)
     assert entry is not None
-    assert entry.summary == "Testlag A (P2014B) – Testlag B"
+    assert entry.summary == "P12 · Testlag A (P2014B) – Testlag B"
     assert entry.description == "Testserien · Pojkar 12"
 
     own = summaries.calendar_entry(match, 111111, "Testlag A P2014B")
     assert own is not None
-    assert own.summary == "Testlag A P2014B – Testlag B"
+    assert own.summary == "P12 · Testlag A P2014B – Testlag B"
 
 
 def test_filter_search_results_alla_ord():
@@ -523,3 +524,61 @@ def test_hall_uppdateras_glesare():
     assert summaries.next_update_seconds(today, NOW, 60, team.near, team.far) == 3600
     assert venue.live_interval > team.live_interval
     assert venue.events is False
+
+
+def test_class_label():
+    assert (
+        summaries.class_label(_match(competition="Pantamera Pojkar 2015 A Södra"))
+        == "P2015"
+    )
+    assert summaries.class_label(_match(competition="Flickor 2012 Div 1")) == "F2012"
+    assert summaries.class_label(_match(competition="P14 Stockholm")) == "P14"
+    assert summaries.class_label(_match(competition="Herrar Div 3")) == ""
+    assert (
+        summaries.class_label(_match(competition="Serie", age_category="Pojkar 2014"))
+        == "P2014"
+    )
+
+
+def test_calendar_entry_med_klass():
+    match = _match(
+        home_team="Testlag B",
+        away_team="Testlag A",
+        competition="Pantamera Pojkar 2015 A Södra",
+    )
+    entry = summaries.calendar_entry(match)
+    assert entry is not None
+    assert entry.summary == "P2015 · Testlag B – Testlag A"
+    assert summaries.match_attributes(match)["team_class"] == "P2015"
+
+
+def test_result_line_med_lagnamn():
+    match = _match(
+        status=MatchStatus.FINISHED,
+        dt=NOW - timedelta(days=1),
+        home_score=4,
+        away_score=2,
+        home_team="Testlag A",
+        away_team="Testlag B",
+    )
+    assert summaries.result_line(match) == "Testlag A 4 – 2 Testlag B"
+    assert summaries.result_line(_match()) is None
+    data = summaries.build_ibis_data([match], NOW)
+    assert data.last_value == "Testlag A 4 – 2 Testlag B"
+
+
+def test_squad_attribut():
+    from custom_components.innebandy.models import SquadPlayer, TeamInfo, TeamLeader
+
+    info = TeamInfo(
+        competitions={},
+        players=(SquadPlayer("Spelare Test", 7, "", False, 1, 2, 3, 5),),
+        leaders=(TeamLeader("Ledare Test", "Tränare"),),
+    )
+    data = summaries.build_ibis_data([], NOW, team_info=info)
+    assert data.squad_count == 1
+    assert data.squad_attributes["players"][0]["position"] is None
+    assert data.squad_attributes["leaders"] == [
+        {"name": "Ledare Test", "role": "Tränare"}
+    ]
+    assert summaries.build_ibis_data([], NOW).squad_count is None

@@ -15,18 +15,18 @@ def test_sha256_hex_empty_string():
 
 def test_sign_message_known_vector():
     """Förberäknad golden-vector: HMAC-SHA256 av
-    'GET\\n/v2/api/public/venues/1254\\n1700000000000\\nnonce-1\\n'
+    'GET\\n/v2/api/public/venues/222222\\n1700000000000\\nnonce-1\\n'
     + sha256hex('') med nyckeln 'ss-key'."""
     signature = signing.sign_message(
         method="GET",
-        path="/v2/api/public/venues/1254",
+        path="/v2/api/public/venues/222222",
         timestamp=1700000000000,
         nonce="nonce-1",
         body="",
         session_secret="ss-key",
     )
     assert signature == (
-        "e29097bba6df7ef2325699382b97d055a32e1e2275ddf93179e24bc6cdf22ae6"
+        "73bb8cbe2c379bfe9fa68a12228f66608a2ab0a85ed6d3d4afc8182bd69a08db"
     )
 
 
@@ -47,7 +47,7 @@ def test_sign_message_includes_body_hash():
 def test_build_signed_headers_deterministic():
     headers = signing.build_signed_headers(
         method="GET",
-        path="/v2/api/public/venues/1254",
+        path="/v2/api/public/venues/222222",
         body="",
         session_secret="ss-key",
         clock_offset_ms=0,
@@ -56,7 +56,7 @@ def test_build_signed_headers_deterministic():
     )
     assert headers == {
         "X-Signature": (
-            "e29097bba6df7ef2325699382b97d055a32e1e2275ddf93179e24bc6cdf22ae6"
+            "73bb8cbe2c379bfe9fa68a12228f66608a2ab0a85ed6d3d4afc8182bd69a08db"
         ),
         "X-Timestamp": "1700000000000",
         "X-Nonce": "nonce-1",
