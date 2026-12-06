@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2] - 2026-12-06
+### Tillagt
+- Sensor **Trupp** (lag): antal spelare; spelare (namn, nummer, position, kapten, matcher, mål, assist, poäng) och ledare (namn, roll) som attribut som inte sparas i historiken. Ålder, födelseår, bilder, personnummer och kontaktuppgifter läses aldrig in. Uppdateras vid start och efter slutsignal
+- **Senaste resultat** visar lagnamnen runt målen, t.ex. "Testlag A 4 – 2 Testlag B" (tidigare bara "4 – 2")
+- Debuglogg vid start visar integrationens version (`Innebandy 0.1.1 startar`); versionen finns även i diagnostiken
+- Kalender: årskull/klass först i rubriken, t.ex. "P2015 · Testlag B – Testlag A", hämtad ur tävlingsnamnet (lagfälten innehåller ingen årskull). Även som attribut `team_class`
+- Debuglogg för tabell visar antal rader i `StandingsRows` och fälten i första raden
+
+### Fixat
+- Lag- och tävlingsnamn utan avslutande mellanslag (API:et skickar t.ex. "Testlag A ")
+- HA-tester med två poster: första `async_setup` laddar alla poster för domänen, så den andra startas inte separat
+
 ## [0.1.1] - 2026-12-04
 ### Tillagt
 - Tjänsten `innebandy.refresh` (uppdatera direkt, en eller alla poster, valfritt med tabell och spelarstatistik); översatta fel vid okänd eller ej laddad post

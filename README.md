@@ -27,11 +27,12 @@ sedan via HACS och starta om Home Assistant.
 | Pågående match | ställning | periodresultat, skott, utvisningar, senaste mål |
 | Senaste resultat | slutresultat | periodresultat, utfall, publik |
 | Senaste utfall (lag) | vinst/oavgjort/förlust | – |
+| Trupp (lag) | antal spelare | spelare (namn, nummer, position, kapten, matcher, mål, assist, poäng), ledare (namn, roll) |
 | Tabell *tävling* (lag) | placering | poäng, matcher, målskillnad, hela tabellen |
 | *Spelare* (lag, valfritt) | poäng | mål, assist, matcher, utvisningsminuter |
 
-Matchsensorerna visar lagets logga. Hela tabellen (`table`) sparas inte i
-historiken. Tabellsensorer skapas för lagets tävlingar vid start; en ny
+Matchsensorerna visar lagets logga. Hela tabellen (`table`) och truppen
+(`players`, `leaders`) sparas inte i historiken. Tabellsensorer skapas för lagets tävlingar vid start; en ny
 tävling under säsongen kräver omladdning av integrationen.
 
 **Event**
