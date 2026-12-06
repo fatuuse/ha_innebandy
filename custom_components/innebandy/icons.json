@@ -31,6 +31,9 @@
       },
       "player": {
         "default": "mdi:account"
+      },
+      "squad": {
+        "default": "mdi:account-group"
       }
     }
   },

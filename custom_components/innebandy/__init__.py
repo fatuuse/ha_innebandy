@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .const import (
     CONF_EVENTS,
@@ -25,11 +28,15 @@ from .runtime import IbisRuntimeData, InnebandyConfigEntry
 from .services import async_setup_services
 from .shared import async_get_shared_client, async_release_shared_client
 
+_LOGGER = logging.getLogger(__name__)
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Tjänster registreras en gång, oberoende av config entries."""
+    integration = await async_get_integration(hass, DOMAIN)
+    _LOGGER.debug("Innebandy %s startar", integration.version)
     async_setup_services(hass)
     return True
 

@@ -28,7 +28,15 @@ from .const import (
     ObjectType,
 )
 from .exceptions import IbisApiError, IbisAuthError, IbisConnectionError, IbisError
-from .models import IbisData, IbisEvent, Match, MatchDetail, PlayerStats, Standings
+from .models import (
+    IbisData,
+    IbisEvent,
+    Match,
+    MatchDetail,
+    PlayerStats,
+    Standings,
+    TeamInfo,
+)
 from .summaries import (
     active_competition_ids,
     build_ibis_data,
@@ -106,6 +114,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._slow_fetched_at: float | None = None
         self._standings: dict[int, Standings] = {}
         self._player_stats: dict[int, PlayerStats] = {}
+        self._team_info: TeamInfo | None = None
         self._details: dict[int, MatchDetail] = {}
         # Händelse-ID:n som redan skickats. Vid första uppdateringen efter
         # start markeras befintliga händelser som sedda utan att skickas, så
@@ -164,7 +173,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
 
         await self._update_details(previous, matches)
         if self._slow_due(previous, matches):
-            await self._update_slow_data()
+            await self._update_slow_data(refresh_team=newly_finished(previous, matches))
 
         data = build_ibis_data(
             matches,
@@ -174,6 +183,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             details=self._details,
             standings=self._standings,
             players=self._player_stats,
+            team_info=self._team_info,
         )
         self._fire_events(previous, matches)
 
@@ -284,16 +294,18 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             return True  # förra hämtningen gav inga tabeller: försök igen
         return newly_finished(previous, matches)
 
-    async def _update_slow_data(self) -> None:
-        """Tabell och spelarstatistik. Fel behåller gammal data."""
+    async def _update_slow_data(self, refresh_team: bool = False) -> None:
+        """Trupp, tabell och spelarstatistik. Fel behåller gammal data."""
         team_id = self.team_id
         if team_id is None:
             return
-        competitions = await self._safe(
-            self.client.team_competitions(self.season_id, team_id)
+        info = await self._safe(
+            self.client.team_info(self.season_id, team_id, refresh=refresh_team)
         )
-        if competitions is None:
+        if info is None:
             return
+        self._team_info = info
+        competitions = info.competitions
         tables = await asyncio.gather(
             *(
                 self.client.get_standings(cid, name)

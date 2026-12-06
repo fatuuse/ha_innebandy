@@ -17,8 +17,11 @@ from .models import (
     MatchDetail,
     PenaltyEvent,
     PlayerStats,
+    SquadPlayer,
     Standings,
     StandingsRow,
+    TeamInfo,
+    TeamLeader,
 )
 
 # API:et skickar MatchDateTime utan tidszon ("2026-09-26T13:00:00") –
@@ -52,8 +55,8 @@ def parse_match(raw: dict[str, Any]) -> Match:
         match_id=raw.get("MatchID", 0),
         status=status,
         dt=dt,
-        home_team=raw.get("HomeTeam", ""),
-        away_team=raw.get("AwayTeam", ""),
+        home_team=str(raw.get("HomeTeam") or "").strip(),
+        away_team=str(raw.get("AwayTeam") or "").strip(),
         home_score=raw.get("GoalsHomeTeam"),
         away_score=raw.get("GoalsAwayTeam"),
         has_final=bool(raw.get("HasFinalResult")),
@@ -61,7 +64,7 @@ def parse_match(raw: dict[str, Any]) -> Match:
         postponed=bool(raw.get("Postponed")),
         time_missing=bool(raw.get("MatchTimeMissing")),
         venue=(raw.get("Venue") or "").strip(),
-        competition=raw.get("CompetitionName", ""),
+        competition=str(raw.get("CompetitionName") or "").strip(),
         season_id=raw.get("SeasonID", CURRENT_SEASON_ID),
         broadcast_url=raw.get("BroadcastUrl") or None,
         competition_id=raw.get("CompetitionID"),
@@ -314,3 +317,43 @@ def parse_player_stats(raws: list[Any], player_ids: set[int]) -> dict[int, Playe
                 image_url=row.get("ImageUrl") or (old.image_url if old else None),
             )
     return result
+
+
+def parse_team_info(raw: Any) -> TeamInfo:
+    """Tävlingar, trupp och ledare ur lagobjektet.
+
+    Bara de fält som behövs för sensorerna tas med. Ålder, födelseår,
+    bilder, person-ID, personnummer och kontaktuppgifter läses aldrig.
+    """
+    if not isinstance(raw, dict):
+        return TeamInfo(competitions={})
+    competitions = {
+        comp_id: str(comp.get("Name") or comp.get("CompetitionName") or comp_id)
+        for comp in raw.get("Competitions") or []
+        if isinstance(comp, dict)
+        and (comp_id := _optional_id(comp.get("CompetitionID")))
+    }
+    players = [
+        SquadPlayer(
+            name=str(p.get("Name") or "").strip(),
+            number=_optional_id(p.get("ShirtNo")),
+            position=str(p.get("Position") or "").strip(),
+            captain=bool(p.get("Captain")),
+            matches=_int(p.get("Matches")),
+            goals=_int(p.get("Goals")),
+            assists=_int(p.get("Assists")),
+            points=_int(p.get("Points")),
+        )
+        for p in raw.get("Players") or []
+        if isinstance(p, dict) and p.get("Name")
+    ]
+    players.sort(key=lambda p: (p.number is None, p.number or 0, p.name))
+    leaders = [
+        TeamLeader(
+            name=str(t.get("Name") or "").strip(),
+            role=str(t.get("RoleName") or "").strip(),
+        )
+        for t in raw.get("TeamPersons") or []
+        if isinstance(t, dict) and t.get("Name")
+    ]
+    return TeamInfo(competitions, tuple(players), tuple(leaders))

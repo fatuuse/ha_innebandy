@@ -11,7 +11,7 @@ Schemat är återskapat från webbklienten stats.innebandy.se:
      där meddelandet är:
        METHOD "\\n" path+query "\\n" timestamp "\\n" nonce "\\n" sha256hex(body)
      body är exakt den text som skickas (tom sträng för GET) och path+query är
-     hela sökvägen, t.ex. "/v2/api/public/venues/1254". Handshake-svarets
+     hela sökvägen, t.ex. "/v2/api/public/venues/222222". Handshake-svarets
      session-cookie (.IbisApi.Session) måste skickas med på samtliga anrop –
      servern binder "ss" till den.
 

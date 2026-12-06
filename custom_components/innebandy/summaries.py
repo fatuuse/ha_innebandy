@@ -7,6 +7,7 @@ resultatet (IbisData).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Final
@@ -25,6 +26,7 @@ from .const import (
     Outcome,
 )
 from .models import (
+    AttrRow,
     AttrValue,
     CalendarEntry,
     GoalEvent,
@@ -37,6 +39,7 @@ from .models import (
     PlayerStats,
     Standings,
     StandingsRow,
+    TeamInfo,
 )
 
 MATCH_DURATION: Final = timedelta(hours=2)
@@ -171,6 +174,34 @@ def matches_in_range(
     return result
 
 
+_CLASS_RE: Final = re.compile(
+    r"\b(Pojkar|Flickor|Pojk|Flick|Herrar|Damer|Mixed|Mix|P|F)\s*(\d{4}|\d{2})\b",
+    re.IGNORECASE,
+)
+_CLASS_PREFIX: Final = {
+    "pojkar": "P",
+    "pojk": "P",
+    "p": "P",
+    "flickor": "F",
+    "flick": "F",
+    "f": "F",
+}
+
+
+def class_label(match: Match) -> str:
+    """Kort klassbeteckning, t.ex. "P2015" ur "Pantamera Pojkar 2015 A Södra".
+
+    Använder åldersklassen om API:et anger den, annars tävlingsnamnet.
+    Tom sträng om ingen årskull hittas (t.ex. seniorserier).
+    """
+    for text in (match.age_category, match.category, match.competition):
+        found = _CLASS_RE.search(text or "")
+        if found:
+            prefix = _CLASS_PREFIX.get(found.group(1).lower(), found.group(1).title())
+            return f"{prefix}{found.group(2)}"
+    return ""
+
+
 def team_label(name: str, short: str) -> str:
     """Lagnamn med den extra information kortnamnet ger (t.ex. årskull).
 
@@ -185,6 +216,15 @@ def team_label(name: str, short: str) -> str:
     if short.lower() in name.lower():
         return name
     return f"{name} ({short})"
+
+
+def result_line(match: Match | None) -> str | None:
+    """Resultat med lagnamn, t.ex. "Testlag A 4 – 2 Testlag B"."""
+    if match is None or match.home_score is None or match.away_score is None:
+        return None
+    return (
+        f"{match.home_team} {match.home_score} – {match.away_score} {match.away_team}"
+    )
 
 
 def calendar_title(
@@ -213,6 +253,8 @@ def calendar_entry(
     if match is None or match.dt is None:
         return None
     summary = calendar_title(match, team_id, team_name)
+    if cls := class_label(match):
+        summary = f"{cls} · {summary}"
     if match.is_live:
         summary = f"🔴 {summary}"
     if match.score_str:
@@ -323,6 +365,7 @@ def match_attributes(
         "venue": match.venue,
     }
     optional: dict[str, AttrValue] = {
+        "team_class": class_label(match) or None,
         "start_time": match.dt.isoformat() if match.dt else None,
         "score": match.score_str,
         "period_scores": [f"{h} – {a}" for h, a in match.period_scores] or None,
@@ -387,7 +430,7 @@ def standings_attributes(
                 "teams": len(standings.rows),
             }
         )
-    table: list[dict[str, str | int]] = [
+    table: list[AttrRow] = [
         {
             "position": r.position,
             "team": r.team_name,
@@ -399,6 +442,27 @@ def standings_attributes(
     ]
     attrs["table"] = table
     return attrs
+
+
+def squad_attributes(info: TeamInfo) -> dict[str, AttrValue]:
+    """Truppen och ledarna som attribut (sparas inte i historiken)."""
+    players: list[AttrRow] = [
+        {
+            "name": p.name,
+            "number": p.number,
+            "position": p.position or None,
+            "captain": p.captain,
+            "matches": p.matches,
+            "goals": p.goals,
+            "assists": p.assists,
+            "points": p.points,
+        }
+        for p in info.players
+    ]
+    leaders: list[AttrRow] = [
+        {"name": leader.name, "role": leader.role or None} for leader in info.leaders
+    ]
+    return {"players": players, "leaders": leaders}
 
 
 def player_attributes(stats: PlayerStats) -> dict[str, AttrValue]:
@@ -421,6 +485,7 @@ def build_ibis_data(
     details: Mapping[int, MatchDetail] | None = None,
     standings: Mapping[int, Standings] | None = None,
     players: Mapping[int, PlayerStats] | None = None,
+    team_info: TeamInfo | None = None,
 ) -> IbisData:
     """Beräkna allt entities visar – en gång per uppdatering."""
     details = details or {}
@@ -449,6 +514,7 @@ def build_ibis_data(
             and (entry := calendar_entry(m, team_id, team_name)) is not None
         ),
         last_match=last,
+        last_value=result_line(last),
         last_outcome=outcome(last, team_id),
         next_attributes=match_attributes(nxt),
         live_attributes=match_attributes(
@@ -470,6 +536,8 @@ def build_ibis_data(
         player_values={pid: p.points for pid, p in players.items()},
         player_pictures={pid: p.image_url for pid, p in players.items() if p.image_url},
         player_attributes={pid: player_attributes(p) for pid, p in players.items()},
+        squad_count=len(team_info.players) if team_info else None,
+        squad_attributes=squad_attributes(team_info) if team_info else {},
     )
 
 

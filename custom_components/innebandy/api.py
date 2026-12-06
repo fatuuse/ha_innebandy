@@ -21,13 +21,21 @@ import aiohttp
 from .auth import IbisAuth
 from .const import API_BASE, SEARCH_URL, SEASONS_URL, ObjectTypeId
 from .exceptions import IbisApiError, IbisConnectionError
-from .models import EventTypeIds, Match, MatchDetail, PlayerStats, Standings
+from .models import (
+    EventTypeIds,
+    Match,
+    MatchDetail,
+    PlayerStats,
+    Standings,
+    TeamInfo,
+)
 from .parsing import (
     parse_event_type_ids,
     parse_match_detail,
     parse_matches,
     parse_player_stats,
     parse_standings,
+    parse_team_info,
 )
 from .summaries import filter_search_results, pick_current_season
 
@@ -118,7 +126,7 @@ class IbisApiClient:
         self.stats = ApiStats()
         self._cache: dict[str, tuple[float, Any]] = {}
         self._inflight: dict[str, asyncio.Future[Any]] = {}
-        self._competitions: dict[tuple[int, int], tuple[float, dict[int, str]]] = {}
+        self._teams: dict[tuple[int, int], tuple[float, TeamInfo]] = {}
         self._event_type_ids: EventTypeIds | None = None
 
     @property
@@ -280,10 +288,15 @@ class IbisApiClient:
             f"{API_BASE}/public/competitions/{competition_id}/standings"
         )
         table = parse_standings(data, competition_id, name)
+        rows = data.get("StandingsRows") if isinstance(data, dict) else None
+        first = rows[0] if isinstance(rows, list) and rows else None
         _LOGGER.debug(
-            "competition %s standings: %s, %d rader tolkade",
+            "competition %s standings: %s, StandingsRows: %s, nycklar i första"
+            " raden: %s, %d rader tolkade",
             competition_id,
             _describe(data),
+            _describe(rows),
+            sorted(first)[:20] if isinstance(first, dict) else None,
             len(table.rows),
         )
         return table
@@ -373,25 +386,35 @@ class IbisApiClient:
         _log_team_fields(raw)
         return parse_matches(raw)
 
-    async def team_competitions(self, season_id: int, team_id: int) -> dict[int, str]:
-        """Lagets tävlingar (ID → namn), cachade i COMPETITIONS_TTL sekunder."""
+    async def team_info(
+        self, season_id: int, team_id: int, *, refresh: bool = False
+    ) -> TeamInfo:
+        """Lagobjektet (tävlingar, trupp, ledare), cachat i COMPETITIONS_TTL.
+
+        refresh=True hämtar på nytt (t.ex. efter slutsignal, när spelarnas
+        mål och poäng har ändrats).
+        """
         key = (season_id, team_id)
-        cached = self._competitions.get(key)
-        if cached and time.monotonic() - cached[0] < COMPETITIONS_TTL:
+        cached = self._teams.get(key)
+        if not refresh and cached and time.monotonic() - cached[0] < COMPETITIONS_TTL:
             return cached[1]
         team = await self._get(f"{API_BASE}/public/seasons/{season_id}/teams/{team_id}")
         if team is None:
             raise IbisApiError(404, "team not found")
-        competitions = {
-            comp_id: str(comp.get("Name") or comp.get("CompetitionName") or comp_id)
-            for comp in team.get("Competitions") or []
-            if (comp_id := comp.get("CompetitionID"))
-        }
-        self._competitions[key] = (time.monotonic(), competitions)
+        info = parse_team_info(team)
+        self._teams[key] = (time.monotonic(), info)
         _LOGGER.debug(
-            "Lag har %d tävlingar (cachas %ds)", len(competitions), COMPETITIONS_TTL
+            "Lag har %d tävlingar, %d spelare, %d ledare (cachas %ds)",
+            len(info.competitions),
+            len(info.players),
+            len(info.leaders),
+            COMPETITIONS_TTL,
         )
-        return competitions
+        return info
+
+    async def team_competitions(self, season_id: int, team_id: int) -> dict[int, str]:
+        """Lagets tävlingar (ID → namn)."""
+        return (await self.team_info(season_id, team_id)).competitions
 
     async def get_team_matches(self, season_id: int, team_id: int) -> list[Match]:
         """Lagets matcher, via lagets tävlingar.

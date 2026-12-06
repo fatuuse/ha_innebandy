@@ -32,7 +32,7 @@ PARALLEL_UPDATES: Final = 0
 class IbisSensorEntityDescription(SensorEntityDescription):
     """Värde, attribut och bild – alla läses ur IbisData."""
 
-    value_fn: Callable[[IbisData], datetime | str | None]
+    value_fn: Callable[[IbisData], datetime | str | int | None]
     attributes_fn: Callable[[IbisData], dict[str, AttrValue]]
     picture_fn: Callable[[IbisData], str | None] = lambda _: None
     team_only: bool = False
@@ -57,9 +57,16 @@ SENSORS: Final[tuple[IbisSensorEntityDescription, ...]] = (
     IbisSensorEntityDescription(
         key="last_result",
         translation_key="last_result",
-        value_fn=lambda d: d.last_match.score_str if d.last_match else None,
+        value_fn=lambda d: d.last_value,
         attributes_fn=lambda d: d.last_attributes,
         picture_fn=lambda d: d.last_picture,
+    ),
+    IbisSensorEntityDescription(
+        key="squad",
+        translation_key="squad",
+        value_fn=lambda d: d.squad_count,
+        attributes_fn=lambda d: d.squad_attributes,
+        team_only=True,
     ),
     IbisSensorEntityDescription(
         key="last_outcome",
@@ -124,6 +131,8 @@ class IbisSensor(IbisEntity, SensorEntity):
     """Sensor som läser ett värde ur coordinator.data."""
 
     entity_description: IbisSensorEntityDescription
+    # Trupplistor ändras sällan och kan vara stora: sparas inte i historiken.
+    _unrecorded_attributes = frozenset({"players", "leaders"})
 
     def __init__(
         self, coordinator: IbisCoordinator, description: IbisSensorEntityDescription
@@ -132,7 +141,7 @@ class IbisSensor(IbisEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> datetime | str | None:
+    def native_value(self) -> datetime | str | int | None:
         return self.entity_description.value_fn(self.coordinator.data)
 
     @property
