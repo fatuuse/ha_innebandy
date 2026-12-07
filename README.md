@@ -35,7 +35,14 @@ Matchsensorerna visar lagets logga. Hela tabellen (`table`) och truppen
 (`players`, `leaders`) sparas inte i historiken. Tabellsensorer skapas för lagets tävlingar vid start; en ny
 tävling under säsongen kräver omladdning av integrationen.
 
+**Händelseentitet** per lag/hall (Matchhändelser) med händelsetyperna
+avspark, mål, assist, utvisning, periodpaus, periodstart, slutsignal och
+matchändring. Kan väljas direkt i automationsredigeraren (Utlösare → Entitet
+→ Händelse); attributen innehåller match, ställning, spelare och lag.
+
 **Event**
+- Alla event innehåller `entry_id`, `name` (lagets/hallens namn) och
+  `object_type`, så en automation kan lyssna på alla lag samtidigt.
 - `innebandy_match_event`: `goal`, `assist`, `penalty`, `match_started`,
   `period_ended`, `period_started`, `match_ended` – med match, ställning,
   period, tid och (för mål, assist, utvisning) spelare och lag.
