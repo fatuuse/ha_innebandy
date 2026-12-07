@@ -403,7 +403,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             _LOGGER.debug("%d match-event, %d ändringar", len(events), len(changes))
 
     @property
-    def event_source(self) -> dict[str, str]:
+    def event_source(self) -> dict[str, str | int | None]:
         """Vilken post ett event kommer från."""
         return {
             "entry_id": self.config_entry.entry_id,
