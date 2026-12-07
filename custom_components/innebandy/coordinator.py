@@ -32,6 +32,7 @@ from .models import (
     IbisData,
     IbisEvent,
     Match,
+    MatchChange,
     MatchDetail,
     PlayerStats,
     Standings,
@@ -120,6 +121,9 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         # start markeras befintliga händelser som sedda utan att skickas, så
         # att en omstart mitt i en match inte ger en flod av notiser.
         self._seen_event_ids: set[int] = set()
+        # Händelser från senaste uppdateringen, för händelseentiteten.
+        self.new_events: tuple[IbisEvent, ...] = ()
+        self.new_changes: tuple[MatchChange, ...] = ()
 
     async def _async_setup(self) -> None:
         """Körs en gång före första uppdateringen."""
@@ -352,7 +356,14 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
 
     @callback
     def _fire_events(self, previous: tuple[Match, ...], matches: list[Match]) -> None:
-        """Skicka nya händelser på eventbussen (inte vid första uppdateringen)."""
+        """Skicka nya händelser på eventbussen (inte vid första uppdateringen).
+
+        Varje event får postens ID och namn, så att en automation kan lyssna
+        på alla lag och hallar och ändå se vilken det gäller. Händelserna
+        sparas också i new_events/new_changes för händelseentiteten.
+        """
+        self.new_events = ()
+        self.new_changes = ()
         first_update = self.data is None
         by_id = {m.match_id: m for m in matches}
         events: list[IbisEvent] = []
@@ -378,13 +389,27 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             return
 
         events = status_events(previous, matches) + events
-        for event in events:
-            self.hass.bus.async_fire(EVENT_MATCH_EVENT, event.as_event_data())
         changes = schedule_changes(previous, matches)
+        self.new_events = tuple(events)
+        self.new_changes = tuple(changes)
+        source = self.event_source
+        for event in events:
+            self.hass.bus.async_fire(EVENT_MATCH_EVENT, event.as_event_data() | source)
         for change in changes:
-            self.hass.bus.async_fire(EVENT_MATCH_CHANGED, change.as_event_data())
+            self.hass.bus.async_fire(
+                EVENT_MATCH_CHANGED, change.as_event_data() | source
+            )
         if events or changes:
             _LOGGER.debug("%d match-event, %d ändringar", len(events), len(changes))
+
+    @property
+    def event_source(self) -> dict[str, str]:
+        """Vilken post ett event kommer från."""
+        return {
+            "entry_id": self.config_entry.entry_id,
+            "name": self.object_name,
+            "object_type": str(self.object_type),
+        }
 
     @callback
     def _create_not_found_issue(self) -> None:
