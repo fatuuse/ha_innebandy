@@ -187,6 +187,14 @@ async def test_nya_mal_skickar_event_men_inte_gamla(
         ("assist", "Spelare Assist"),
     ]
     assert events[0].data["score"] == "2 – 0"
+    # Eventen säger vilken post de kommer från.
+    assert events[0].data["entry_id"] == entry.entry_id
+    assert events[0].data["name"] == "Testhallen"
+    # Händelseentiteten visar senaste händelsen.
+    state = hass.states.get("event.testhallen_match_events")
+    assert state is not None
+    assert state.attributes["event_type"] == "assist"
+    assert state.attributes["player"] == "Spelare Assist"
 
 
 async def test_slutsignal_och_flyttad_match(
@@ -210,6 +218,9 @@ async def test_slutsignal_och_flyttad_match(
     assert [(c.data["change"], c.data["new"]) for c in changes] == [
         ("venue", "Annan hall")
     ]
+    assert changes[0].data["name"] == "Testhallen"
+    state = hass.states.get("event.testhallen_match_events")
+    assert state.attributes["event_type"] == "match_changed"
 
 
 async def test_lag_tabell_spelare_och_senaste_resultat(

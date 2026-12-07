@@ -45,7 +45,7 @@ CONF_SEASON_ID: Final = "season_id"
 
 # Plattformsnamn. Hålls som vanlig sträng (inte homeassistant.const.Platform)
 # eftersom denna modul importeras av de HA-fria testbara modulerna.
-PLATFORMS: Final[list[str]] = ["calendar", "sensor"]
+PLATFORMS: Final[list[str]] = ["calendar", "event", "sensor"]
 
 
 class ObjectType(StrEnum):
@@ -145,3 +145,9 @@ class Outcome(StrEnum):
     WIN = "win"
     DRAW = "draw"
     LOSS = "loss"
+
+
+# Händelsetyp för ändrad tid/hall eller inställd/uppskjuten match i
+# händelseentiteten (motsvarar eventet innebandy_match_changed).
+MATCH_CHANGED: Final = "match_changed"
+EVENT_ENTITY_TYPES: Final = [*(str(t) for t in EventType), MATCH_CHANGED]

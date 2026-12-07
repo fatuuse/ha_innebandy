@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.3] - 2026-12-07
+### Tillagt
+- Händelseentitet **Matchhändelser** per lag/hall (avspark, mål, assist, utvisning, periodpaus, periodstart, slutsignal, matchändring) – valbar som utlösare i automationsredigeraren
+- `innebandy_match_event` och `innebandy_match_changed` innehåller `entry_id`, `name` och `object_type`, så en automation kan lyssna på alla lag och se vilket det gäller
+- Exempel: `examples/notis_alla_lag.yaml` (alla lag via eventbussen) och `examples/notis_handelseentitet.yaml` (via händelseentiteterna)
+
+### Fixat
+- mypy: eventdata och postens uppgifter har samma typ (`dict[str, str | int | None]`) när de slås ihop
+- Ruff: `homeassistant` och `pytest_homeassistant_custom_component` anges som externa paket, så importordningen blir densamma lokalt och i CI
+
 ## [0.1.2] - 2026-12-06
 ### Tillagt
 - Sensor **Trupp** (lag): antal spelare; spelare (namn, nummer, position, kapten, matcher, mål, assist, poäng) och ledare (namn, roll) som attribut som inte sparas i historiken. Ålder, födelseår, bilder, personnummer och kontaktuppgifter läses aldrig in. Uppdateras vid start och efter slutsignal

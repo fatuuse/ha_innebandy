@@ -39,7 +39,7 @@ cards:
       {% endif %}
 
       {% if states(senast) not in ['unknown', 'unavailable'] %}
-      **Senast:** {{ state_attr(senast, 'match') }} {{ states(senast) }}
+      **Senast:** {{ states(senast) }}
       {%- set utfall = state_attr(senast, 'outcome') %}
       {%- if utfall %} {{ {'win': '✅', 'draw': '➖', 'loss': '❌'}[utfall] }}{% endif %}
       {% endif %}

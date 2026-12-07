@@ -35,6 +35,25 @@
       "squad": {
         "default": "mdi:account-group"
       }
+    },
+    "event": {
+      "match_events": {
+        "default": "mdi:whistle",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "mdi:target",
+              "assist": "mdi:handshake",
+              "penalty": "mdi:account-cancel",
+              "match_started": "mdi:whistle",
+              "period_ended": "mdi:pause-circle",
+              "period_started": "mdi:play-circle",
+              "match_ended": "mdi:flag-checkered",
+              "match_changed": "mdi:calendar-alert"
+            }
+          }
+        }
+      }
     }
   },
   "services": {

@@ -130,6 +130,25 @@
       "squad": {
         "name": "Squad"
       }
+    },
+    "event": {
+      "match_events": {
+        "name": "Match events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "Goal",
+              "assist": "Assist",
+              "penalty": "Penalty",
+              "match_started": "Match started",
+              "period_ended": "Period ended",
+              "period_started": "Period started",
+              "match_ended": "Match ended",
+              "match_changed": "Match changed"
+            }
+          }
+        }
+      }
     }
   },
   "services": {

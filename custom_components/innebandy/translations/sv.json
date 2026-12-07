@@ -130,6 +130,25 @@
       "squad": {
         "name": "Trupp"
       }
+    },
+    "event": {
+      "match_events": {
+        "name": "Matchhändelser",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "Mål",
+              "assist": "Assist",
+              "penalty": "Utvisning",
+              "match_started": "Avspark",
+              "period_ended": "Periodpaus",
+              "period_started": "Periodstart",
+              "match_ended": "Slutsignal",
+              "match_changed": "Matchändring"
+            }
+          }
+        }
+      }
     }
   },
   "services": {
