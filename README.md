@@ -49,7 +49,9 @@ matchändring. Kan väljas direkt i automationsredigeraren (Utlösare → Entite
 - `innebandy_match_changed`: `time`, `venue`, `cancelled`, `postponed` –
   med gammalt och nytt värde.
 
-Händelser som redan fanns när Home Assistant startade skickas inte.
+Händelser som redan fanns när Home Assistant startade skickas inte. Bevakar
+flera poster samma match (t.ex. lag och hall) skickas varje händelse bara
+en gång på eventbussen; händelseentiteterna utlöses per post.
 
 **Tjänst**
 - `innebandy.refresh`: uppdatera direkt. Valfritt: `config_entry_id` (en
@@ -57,19 +59,19 @@ Händelser som redan fanns när Home Assistant startade skickas inte.
   spelarstatistik). Användbart i en knapp eller automation strax före match.
 
 **Uppdatering**
-- Utan match i närheten: lag var 3:e timme (varje timme om nästa match är
-  inom ett dygn), hallar var 6:e timme (var 3:e). Integrationen vaknar när
-  förfönstret 30 minuter före avspark börjar.
-- Kring och under match: enligt valt intervall (30 s, 60 s eller 2 min;
-  standard 60 s för lag och 2 min för hallar) via
-  `livematches` för den aktuella tävlingen, med en full hämtning var 15:e
-  minut.
+- Hallar: en gång per dygn, även på speldagar (används som kalender).
+- Lag utan match i närheten: en gång per dygn, varannan timme om nästa match är
+  inom ett dygn. Integrationen vaknar när förfönstret 30 minuter före
+  avspark börjar.
+- Lag kring och under match: enligt valt intervall (30 s, 60 s eller 2 min;
+  standard 2 min). Bara tävlingen med pågående match hämtas; övriga
+  tävlingar hämtas när matchen är slut.
 - Mål, utvisningar och skott: när ställning eller status ändras, och annars
-  var 3:e uppdatering. Kan stängas av (av som standard för hallar).
+  var 3:e uppdatering (lag). Kan stängas av.
 - Tabell och spelarstatistik: vid start och direkt efter slutsignal.
 
-**Alternativ** (kugghjulet): säsongs-ID (0 = automatiskt), uppdateringsintervall
-under match, matchhändelser på/av och, för lag, spelar-ID:n att följa.
+**Alternativ** (kugghjulet): säsongs-ID (0 = automatiskt) och, för lag,
+uppdateringsintervall under match, matchhändelser på/av och spelar-ID:n att följa.
 Byt hall/lag: ⋮ → *Konfigurera om*.
 
 Exempel på automationer finns i `examples/`.
