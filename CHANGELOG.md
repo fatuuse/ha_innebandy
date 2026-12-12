@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.0] - 2026-12-12
+### Ändrat
+- Lag utan match inom ett dygn uppdateras en gång per dygn (tidigare var 3:e timme) och varannan timme inom ett dygn före match (tidigare varje timme)
+- Standard för uppdateringsintervall under match är nu 2 min (tidigare 60 s); befintliga val behålls
+
+### Fixat
+- "Session is closed" efter att en post laddats om (t.ex. ändrade alternativ): den delade sessionen stängdes tillsammans med posten som skapade den
+- Dubbla notiser när flera poster bevakar samma match (t.ex. ett lag och hallen det spelar i, eller två lag som möter varandra): samma händelse skickas nu bara en gång på eventbussen, oavsett vilken post som ser den först. Händelseentiteten per post påverkas inte
+
+### Ändrat
+- Hallar hämtas en gång per dygn, även på speldagar – ingen snabbpolling under match. Alternativen för live-intervall och matchhändelser visas bara för lag. Uppdatera direkt med `innebandy.refresh` vid behov
+
+### Fixat
+- Lag gör ingen full hämtning av alla tävlingar under match (tidigare var 15:e minut); övriga tävlingar hämtas när matchen är slut, som reserv var 3:e timme
+- Snabbpolling kring och under match använde `livematches`, som inte finns i det publika API:et (HTTP 404). Matchstart upptäcktes därför först vid nästa fulla hämtning (upp till 15–30 min sent). Lag hämtar nu i stället matcherna för tävlingen med aktiv match; hallar hämtar sin matchlista
+- Mål och utvisningar utan lagnamn i API:et (`MatchTeamName` tom) får laget från vilken siffra i ställningen som ökade, annars från `IsHomeTeam`/`MatchTeamID` – gäller `team` i eventen, `last_goal` och utvisningar per lag
+- Debuglogg visar fälten i matchens första händelse (en gång per match)
+- Debugraden "Lagfält i första matchen" skrivs en gång per tävling i stället för vid varje uppdatering
+- Lag utan publicerad tabell (vanligt i ungdomsserier) hämtar inte längre tabellen på nytt varje timme; nytt försök görs bara efter fel, annars efter nästa slutsignal
+- Kalendern visar hela klassnamnet, t.ex. "Pantamera Flickor 2010/2011 C", i stället för en förkortning som "F2010"
+- Tävlingsnamn från lagobjektet utan avslutande mellanslag (syntes i tabellsensorns namn)
+
+### Tillagt
+- CodeQL-analys i CI (Python och GitHub Actions) vid push, pull request och varje vecka
+
 ## [0.1.3] - 2026-12-07
 ### Tillagt
 - Händelseentitet **Matchhändelser** per lag/hall (avspark, mål, assist, utvisning, periodpaus, periodstart, slutsignal, matchändring) – valbar som utlösare i automationsredigeraren

@@ -443,12 +443,12 @@ def test_calendar_entry_visar_lag_och_klass():
 
     entry = summaries.calendar_entry(match)
     assert entry is not None
-    assert entry.summary == "P12 · Testlag A (P2014B) – Testlag B"
+    assert entry.summary == "Pojkar 12 · Testlag A (P2014B) – Testlag B"
     assert entry.description == "Testserien · Pojkar 12"
 
     own = summaries.calendar_entry(match, 111111, "Testlag A P2014B")
     assert own is not None
-    assert own.summary == "P12 · Testlag A P2014B – Testlag B"
+    assert own.summary == "Pojkar 12 · Testlag A P2014B – Testlag B"
 
 
 def test_filter_search_results_alla_ord():
@@ -487,11 +487,11 @@ def test_next_update_seconds():
     assert summaries.next_update_seconds([soon], NOW, 60) == 20 * 60
 
     today = _match(dt=NOW + timedelta(hours=5))
-    assert summaries.next_update_seconds([today], NOW, 60) == 3600
+    assert summaries.next_update_seconds([today], NOW, 60) == 2 * 3600
 
     far = _match(dt=NOW + timedelta(days=3))
-    assert summaries.next_update_seconds([far], NOW, 60) == 3 * 3600
-    assert summaries.next_update_seconds([], NOW, 60) == 3 * 3600
+    assert summaries.next_update_seconds([far], NOW, 60) == 24 * 3600
+    assert summaries.next_update_seconds([], NOW, 60) == 24 * 3600
 
 
 def test_detail_due():
@@ -507,36 +507,40 @@ def test_detail_due():
     assert summaries.detail_due(live, live, has_detail=True, polls_since=2)
 
 
-def test_hall_uppdateras_glesare():
+def test_hall_uppdateras_en_gang_per_dygn():
     from custom_components.innebandy.const import POLL_PROFILES, ObjectType
 
     venue = POLL_PROFILES[ObjectType.VENUE]
     team = POLL_PROFILES[ObjectType.TEAM]
-    today = [_match(dt=NOW + timedelta(hours=10))]
-    far = [_match(dt=NOW + timedelta(days=3))]
+    soon = [_match(dt=NOW + timedelta(minutes=40))]
+    live = [_match(status=MatchStatus.IN_PROGRESS)]
 
-    assert (
-        summaries.next_update_seconds(today, NOW, 60, venue.near, venue.far) == 3 * 3600
-    )
-    assert (
-        summaries.next_update_seconds(far, NOW, 60, venue.near, venue.far) == 6 * 3600
-    )
-    assert summaries.next_update_seconds(today, NOW, 60, team.near, team.far) == 3600
-    assert venue.live_interval > team.live_interval
+    def venue_interval(matches: list[Match]) -> int:
+        return summaries.next_update_seconds(
+            matches, NOW, 120, venue.near, venue.far, venue.live_polling
+        )
+
+    assert venue_interval(soon) == 24 * 3600
+    assert venue_interval(live) == 24 * 3600
+    assert venue_interval([]) == 24 * 3600
+    assert summaries.next_update_seconds(live, NOW, 60, team.near, team.far) == 60
     assert venue.events is False
 
 
 def test_class_label():
     assert (
         summaries.class_label(_match(competition="Pantamera Pojkar 2015 A Södra"))
-        == "P2015"
+        == "Pantamera Pojkar 2015 A Södra"
     )
-    assert summaries.class_label(_match(competition="Flickor 2012 Div 1")) == "F2012"
-    assert summaries.class_label(_match(competition="P14 Stockholm")) == "P14"
+    assert (
+        summaries.class_label(_match(competition="Flickor 2012 Div 1"))
+        == "Flickor 2012 Div 1"
+    )
+    assert summaries.class_label(_match(competition="P14 Stockholm")) == "P14 Stockholm"
     assert summaries.class_label(_match(competition="Herrar Div 3")) == ""
     assert (
         summaries.class_label(_match(competition="Serie", age_category="Pojkar 2014"))
-        == "P2014"
+        == "Pojkar 2014"
     )
 
 
@@ -548,8 +552,11 @@ def test_calendar_entry_med_klass():
     )
     entry = summaries.calendar_entry(match)
     assert entry is not None
-    assert entry.summary == "P2015 · Testlag B – Testlag A"
-    assert summaries.match_attributes(match)["team_class"] == "P2015"
+    assert entry.summary == "Pantamera Pojkar 2015 A Södra · Testlag B – Testlag A"
+    assert (
+        summaries.match_attributes(match)["team_class"]
+        == "Pantamera Pojkar 2015 A Södra"
+    )
 
 
 def test_result_line_med_lagnamn():
@@ -582,3 +589,37 @@ def test_squad_attribut():
         {"name": "Ledare Test", "role": "Tränare"}
     ]
     assert summaries.build_ibis_data([], NOW).squad_count is None
+
+
+def test_class_label_tva_arskullar():
+    assert (
+        summaries.class_label(_match(competition="Pantamera Flickor 2010/2011 C"))
+        == "Pantamera Flickor 2010/2011 C"
+    )
+    assert (
+        summaries.class_label(_match(competition="Pojkar 14/15 Div 2"))
+        == "Pojkar 14/15 Div 2"
+    )
+
+
+def test_handelser_far_lag_fran_hemma_borta():
+    match = _match(home_team="Testlag A", away_team="Testlag B")
+    goal = GoalEvent(1, 1, 1, 2, 0, None, "Spelare B", None, None, "", False, 0, 1)
+    penalty = PenaltyEvent(2, 1, 1, 7, 0, None, "Spelare C", "Slag", "", True)
+
+    assert summaries.goal_events(match, [goal])[0].team == "Testlag B"
+    assert summaries.penalty_events(match, [penalty])[0].team == "Testlag A"
+    assert summaries.event_team(match, "Eget namn", True) == "Eget namn"
+    assert summaries.event_team(match, "", None) == ""
+
+    live = _match(
+        status=MatchStatus.IN_PROGRESS,
+        home_team="Testlag A",
+        away_team="Testlag B",
+        home_score=0,
+        away_score=1,
+    )
+    detail = MatchDetail(goals=(goal,), penalties=(penalty,))
+    data = summaries.build_ibis_data([live], NOW, details={live.match_id: detail})
+    assert data.live_attributes["last_goal"] == "Spelare B (Testlag B)"
+    assert data.live_attributes["penalties_home"] == 1

@@ -33,3 +33,6 @@ ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components"]
+# Ange uttryckligen: annars kan ruff klassa dem olika beroende på vad som är
+# installerat (lokalt utan Home Assistant, i CI med).
+known-third-party = ["homeassistant", "pytest_homeassistant_custom_component"]

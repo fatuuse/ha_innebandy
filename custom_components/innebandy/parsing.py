@@ -162,7 +162,22 @@ def _sorted_events(raw_match: dict[str, Any]) -> list[dict[str, Any]]:
     return events
 
 
-def _goal(event: dict[str, Any], score: tuple[int, int]) -> GoalEvent:
+def _side(event: dict[str, Any], raw_match: dict[str, Any]) -> bool | None:
+    """Hemmalag (True), bortalag (False) eller okänt (None) för en händelse."""
+    if isinstance(event.get("IsHomeTeam"), bool):
+        return bool(event["IsHomeTeam"])
+    team_id = _optional_id(event.get("MatchTeamID") or event.get("TeamID"))
+    if team_id is not None:
+        if team_id == _optional_id(raw_match.get("HomeTeamID")):
+            return True
+        if team_id == _optional_id(raw_match.get("AwayTeamID")):
+            return False
+    return None
+
+
+def _goal(
+    event: dict[str, Any], score: tuple[int, int], is_home: bool | None
+) -> GoalEvent:
     return GoalEvent(
         event_id=_int(event.get("MatchEventID")),
         match_id=_int(event.get("MatchID")),
@@ -173,14 +188,14 @@ def _goal(event: dict[str, Any], score: tuple[int, int]) -> GoalEvent:
         scorer_name=str(event["PlayerName"]),
         assist_id=_optional_id(event.get("PlayerAssistID")),
         assist_name=event.get("PlayerAssistName") or None,
-        team_name=str(event.get("MatchTeamName") or ""),
-        is_home_team=bool(event.get("IsHomeTeam")),
+        team_name=str(event.get("MatchTeamName") or "").strip(),
+        is_home_team=is_home,
         home_goals=score[0],
         away_goals=score[1],
     )
 
 
-def _penalty(event: dict[str, Any]) -> PenaltyEvent:
+def _penalty(event: dict[str, Any], is_home: bool | None) -> PenaltyEvent:
     name = event.get("PlayerName") or event.get("PersonName") or ""
     return PenaltyEvent(
         event_id=_int(event.get("MatchEventID")),
@@ -191,7 +206,8 @@ def _penalty(event: dict[str, Any]) -> PenaltyEvent:
         player_id=_optional_id(event.get("PlayerID")),
         player_name=str(name),
         penalty=str(event.get("PenaltyName") or event.get("PenaltyCode") or ""),
-        team_name=str(event.get("MatchTeamName") or ""),
+        team_name=str(event.get("MatchTeamName") or "").strip(),
+        is_home_team=is_home,
     )
 
 
@@ -217,12 +233,20 @@ def parse_match_detail(
             is_goal = type_id in ids.goal
         else:
             is_goal = sum(score) > sum(previous)
+        side = _side(event, raw_match)
+        # Vilket lag som gjorde målet syns säkrast på vilken siffra som ökade.
+        if score[0] > previous[0] and score[1] == previous[1]:
+            scorer_home: bool | None = True
+        elif score[1] > previous[1] and score[0] == previous[0]:
+            scorer_home = False
+        else:
+            scorer_home = side
         if sum(score) > sum(previous):
             previous = score
         if is_goal and event.get("PlayerName"):
-            goals.append(_goal(event, score))
+            goals.append(_goal(event, score, scorer_home))
         elif type_id in ids.penalty or event.get("PenaltyCode"):
-            penalties.append(_penalty(event))
+            penalties.append(_penalty(event, side))
 
     shots = [s for s in raw_match.get("ShotsOnGoal") or [] if isinstance(s, dict)]
     return MatchDetail(
@@ -328,7 +352,7 @@ def parse_team_info(raw: Any) -> TeamInfo:
     if not isinstance(raw, dict):
         return TeamInfo(competitions={})
     competitions = {
-        comp_id: str(comp.get("Name") or comp.get("CompetitionName") or comp_id)
+        comp_id: str(comp.get("Name") or comp.get("CompetitionName") or comp_id).strip()
         for comp in raw.get("Competitions") or []
         if isinstance(comp, dict)
         and (comp_id := _optional_id(comp.get("CompetitionID")))

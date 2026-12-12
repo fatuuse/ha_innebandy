@@ -39,7 +39,7 @@
     "step": {
       "init": {
         "title": "Alternativ",
-        "description": "Säsongs-ID som matcher hämtas för (0 = automatiskt). Uppdateringsintervall: hur ofta data hämtas kring och under match; längre ger färre anrop men senare notiser. Matchhändelser kräver extra anrop under match. Spelare: spelar-ID:n separerade med mellanslag eller komma, från spelarens sida på stats.innebandy.se.",
+        "description": "Säsongs-ID som matcher hämtas för (0 = automatiskt). Endast lag: uppdateringsintervall kring och under match (längre ger färre anrop men senare notiser), matchhändelser (kräver extra anrop under match) och spelare att följa – spelar-ID:n separerade med mellanslag eller komma, från spelarens sida på stats.innebandy.se. Hallar hämtas en gång per dygn.",
         "data": {
           "season_id": "Säsongs-ID",
           "players": "Spelare att följa (endast lag)",

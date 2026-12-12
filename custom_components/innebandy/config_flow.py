@@ -243,18 +243,16 @@ class InnebandyOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         is_team = self.config_entry.data.get(CONF_TYPE) == ObjectType.TEAM
-        profile = POLL_PROFILES[ObjectType.TEAM if is_team else ObjectType.VENUE]
+        profile = POLL_PROFILES[ObjectType.TEAM]
         errors: dict[str, str] = {}
         options = self.config_entry.options
         players_text = " ".join(str(p) for p in options.get(CONF_PLAYERS, []))
 
         if user_input is not None:
-            data: dict[str, Any] = {
-                CONF_SEASON_ID: user_input[CONF_SEASON_ID],
-                CONF_LIVE_INTERVAL: int(user_input[CONF_LIVE_INTERVAL]),
-                CONF_EVENTS: bool(user_input[CONF_EVENTS]),
-            }
+            data: dict[str, Any] = {CONF_SEASON_ID: user_input[CONF_SEASON_ID]}
             if is_team:
+                data[CONF_LIVE_INTERVAL] = int(user_input[CONF_LIVE_INTERVAL])
+                data[CONF_EVENTS] = bool(user_input[CONF_EVENTS])
                 players_text = str(user_input.get(CONF_PLAYERS, ""))
                 players = parse_player_ids(players_text)
                 if players is None:
@@ -268,21 +266,26 @@ class InnebandyOptionsFlow(OptionsFlow):
             vol.Required(
                 CONF_SEASON_ID, default=options.get(CONF_SEASON_ID, SEASON_AUTO)
             ): vol.All(vol.Coerce(int), vol.Range(min=SEASON_AUTO)),
-            vol.Required(
-                CONF_LIVE_INTERVAL,
-                default=str(options.get(CONF_LIVE_INTERVAL, profile.live_interval)),
-            ): SelectSelector(
+        }
+        if is_team:
+            # Hallar hämtas en gång per dygn: inget live-intervall eller händelser.
+            schema[
+                vol.Required(
+                    CONF_LIVE_INTERVAL,
+                    default=str(options.get(CONF_LIVE_INTERVAL, profile.live_interval)),
+                )
+            ] = SelectSelector(
                 SelectSelectorConfig(
                     options=[str(v) for v in LIVE_INTERVAL_OPTIONS],
                     translation_key="live_interval",
                     mode=SelectSelectorMode.DROPDOWN,
                 )
-            ),
-            vol.Required(
-                CONF_EVENTS, default=options.get(CONF_EVENTS, profile.events)
-            ): BooleanSelector(),
-        }
-        if is_team:
+            )
+            schema[
+                vol.Required(
+                    CONF_EVENTS, default=options.get(CONF_EVENTS, profile.events)
+                )
+            ] = BooleanSelector()
             schema[vol.Optional(CONF_PLAYERS, default=players_text)] = str
         return self.async_show_form(
             step_id="init", data_schema=vol.Schema(schema), errors=errors

@@ -39,7 +39,7 @@
     "step": {
       "init": {
         "title": "Options",
-        "description": "Season ID to fetch matches for (0 = automatic). Update interval: how often data is fetched around and during matches; longer means fewer requests but later notifications. Match events require extra requests during matches. Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
+        "description": "Season ID to fetch matches for (0 = automatic). Teams only: update interval around and during matches (longer means fewer requests but later notifications), match events (require extra requests during matches) and players to follow – player IDs separated by space or comma, from the player's page on stats.innebandy.se. Venues are fetched once a day.",
         "data": {
           "season_id": "Season ID",
           "players": "Players to follow (team only)",

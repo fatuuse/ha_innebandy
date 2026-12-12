@@ -89,7 +89,7 @@ class GoalEvent:
     assist_id: int | None
     assist_name: str | None
     team_name: str
-    is_home_team: bool
+    is_home_team: bool | None
     home_goals: int
     away_goals: int
 
@@ -107,6 +107,7 @@ class PenaltyEvent:
     player_name: str
     penalty: str
     team_name: str
+    is_home_team: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

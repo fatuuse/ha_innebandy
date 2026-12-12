@@ -26,7 +26,7 @@ from .const import (
 from .coordinator import IbisCoordinator
 from .runtime import IbisRuntimeData, InnebandyConfigEntry
 from .services import async_setup_services
-from .shared import async_get_shared_client, async_release_shared_client
+from .shared import async_get_shared, async_release_shared_client
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,12 +50,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) ->
             translation_domain=DOMAIN, translation_key="invalid_entry_data"
         ) from err
 
-    client = async_get_shared_client(hass, entry.entry_id)
+    shared = async_get_shared(hass, entry.entry_id)
     entry.async_on_unload(lambda: async_release_shared_client(hass, entry.entry_id))
     coordinator = IbisCoordinator(
         hass,
         entry,
-        client,
+        shared.client,
         object_type=object_type,
         object_id=object_id,
         object_name=entry.data.get(CONF_OBJECT_NAME, str(object_id)),
@@ -63,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) ->
         players=frozenset(entry.options.get(CONF_PLAYERS, [])),
         live_interval=entry.options.get(CONF_LIVE_INTERVAL),
         events_enabled=entry.options.get(CONF_EVENTS),
+        dedupe=shared.dedupe,
     )
     await coordinator.async_config_entry_first_refresh()
 

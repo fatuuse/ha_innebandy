@@ -27,8 +27,8 @@ SEASONS_URL: Final = f"{API_BASE}/public/seasons"
 # Under aktiv match görs ändå en full hämtning minst så här ofta (sekunder).
 POLL_INTERVAL_IDLE: Final = 900
 # Utan match i närheten: uppdatera högst så här sällan (sekunder).
-POLL_INTERVAL_NEAR: Final = 3600  # nästa match inom NEAR_WINDOW
-POLL_INTERVAL_FAR: Final = 3 * 3600  # nästa match längre bort, eller ingen
+POLL_INTERVAL_NEAR: Final = 2 * 3600  # nästa match inom NEAR_WINDOW
+POLL_INTERVAL_FAR: Final = 24 * 3600  # nästa match längre bort, eller ingen
 NEAR_WINDOW: Final = 24 * 3600
 POLL_INTERVAL_MIN: Final = 60
 # Matchdetaljer hämtas vid ändrad ställning/status, och annars var N:e pollning.
@@ -60,26 +60,36 @@ class PollProfile:
     """Uppdateringstakt per typ av config entry (sekunder).
 
     Hallar används mest som kalender och har ofta matcher i följd hela
-    dagen, så de uppdateras glesare än lag.
+    dagen, så de hämtas en gång per dygn och utan snabbpolling under match.
     """
 
     near: int  # nästa match inom NEAR_WINDOW
     far: int  # nästa match längre bort, eller ingen
-    full_fetch: int  # full hämtning minst så här ofta under aktiv match
+    full_fetch: (
+        int  # lag: full hämtning (alla tävlingar) minst så här ofta under aktiv match
+    )
     live_interval: int  # standard för alternativet live-intervall
     events: bool  # standard för alternativet matchhändelser
+    live_polling: bool = True  # snabbpolling kring och under match
 
 
 POLL_PROFILES: Final = {
     ObjectType.TEAM: PollProfile(
         near=POLL_INTERVAL_NEAR,
         far=POLL_INTERVAL_FAR,
-        full_fetch=POLL_INTERVAL_IDLE,
-        live_interval=60,
+        # Under match räcker tävlingen med den aktiva matchen; övriga
+        # tävlingar hämtas när matchen är slut, eller som reserv var 3:e timme.
+        full_fetch=3 * 3600,
+        live_interval=120,
         events=True,
     ),
     ObjectType.VENUE: PollProfile(
-        near=3 * 3600, far=6 * 3600, full_fetch=1800, live_interval=120, events=False
+        near=24 * 3600,
+        far=24 * 3600,
+        full_fetch=24 * 3600,  # används inte: hallar hämtar alltid hela listan
+        live_interval=120,  # används inte: ingen snabbpolling
+        events=False,
+        live_polling=False,
     ),
 }
 
@@ -111,9 +121,10 @@ CONF_PLAYERS: Final = "players"
 
 # Långsam data (tabell, spelarstatistik) hämtas vid start och direkt efter
 # slutsignal; som reserv dessutom så här ofta.
+SLOW_RETRY_INTERVAL: Final = 3600  # nytt försök efter fel
 SLOW_REFRESH_INTERVAL: Final = 24 * 3600
-# Snabbpolling börjar så här långt före avsparken (livematches listar en
-# match 30 min före start) och pågår högst så här länge efter avsparken.
+# Snabbpolling börjar så här långt före avsparken och pågår högst så här
+# länge efter avsparken (om ingen slutstatus kommer).
 PRE_MATCH_WINDOW: Final = 30 * 60
 MAX_MATCH_LENGTH: Final = 3 * 3600
 
