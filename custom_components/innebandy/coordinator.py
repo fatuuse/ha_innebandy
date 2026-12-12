@@ -21,12 +21,13 @@ from .const import (
     EVENT_MATCH_CHANGED,
     EVENT_MATCH_EVENT,
     POLL_INTERVAL_IDLE,
-    POLL_INTERVAL_NEAR,
     POLL_PROFILES,
     SEASON_AUTO,
     SLOW_REFRESH_INTERVAL,
+    SLOW_RETRY_INTERVAL,
     ObjectType,
 )
+from .dedupe import EventDeduplicator, change_key, event_key
 from .exceptions import IbisApiError, IbisAuthError, IbisConnectionError, IbisError
 from .models import (
     IbisData,
@@ -68,7 +69,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
 
     Tre nivåer:
     - matcher: var 15:e minut, var 30:e sekund kring och under match
-      (lag: bara livematches för de aktiva tävlingarna),
+      (lag: bara tävlingarna med aktiv match),
     - matchdetaljer (mål, utvisningar, skott): för pågående matcher,
     - tabell och spelarstatistik (lag): var 6:e timme och efter slutsignal.
     """
@@ -87,6 +88,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         players: frozenset[int] = frozenset(),
         live_interval: int | None = None,
         events_enabled: bool | None = None,
+        dedupe: EventDeduplicator | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -116,6 +118,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._standings: dict[int, Standings] = {}
         self._player_stats: dict[int, PlayerStats] = {}
         self._team_info: TeamInfo | None = None
+        self._slow_failed = False
         self._details: dict[int, MatchDetail] = {}
         # Händelse-ID:n som redan skickats. Vid första uppdateringen efter
         # start markeras befintliga händelser som sedda utan att skickas, så
@@ -123,6 +126,7 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         self._seen_event_ids: set[int] = set()
         # Händelser från senaste uppdateringen, för händelseentiteten.
         self.new_events: tuple[IbisEvent, ...] = ()
+        self._dedupe = dedupe or EventDeduplicator()
         self.new_changes: tuple[MatchChange, ...] = ()
 
     async def _async_setup(self) -> None:
@@ -193,7 +197,12 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
 
         active = any(is_active(m, now) for m in matches)
         interval = next_update_seconds(
-            matches, now, self.live_interval, self.profile.near, self.profile.far
+            matches,
+            now,
+            self.live_interval,
+            self.profile.near,
+            self.profile.far,
+            self.profile.live_polling,
         )
         self.update_interval = timedelta(seconds=interval)
         _LOGGER.debug(
@@ -211,26 +220,25 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
     async def _fetch_matches(
         self, previous: tuple[Match, ...], now: datetime
     ) -> list[Match]:
-        """Full hämtning, eller kring/under match bara livematches för de
-        aktiva tävlingarna (filtrerat på lag eller hall).
+        """Full hämtning, eller för lag kring/under match bara tävlingarna
+        med en aktiv match (oftast ett anrop i stället för ett per tävling).
 
-        Full hämtning görs ändå om en aktiv match saknar tävlings-ID, om en
-        pågående match försvunnit ur livematches eller om förra fulla
-        hämtningen är äldre än 15 minuter.
+        Hallar hämtar alltid sin matchlista (ett anrop). Full hämtning görs
+        ändå om en aktiv match saknar tävlings-ID eller om förra fulla
+        hämtningen är äldre än profilens intervall.
         """
         stale = time.monotonic() - self._last_full_fetch > self.profile.full_fetch
         active = [m for m in previous if is_active(m, now)]
-        active_ids = active_competition_ids(previous, now)
-        if active and not stale and all(m.competition_id for m in active):
-            fresh = await self.client.get_live_matches(
-                active_ids,
-                team_id=self.team_id,
-                venue_id=self._object_id if self.team_id is None else None,
-            )
-            fresh_ids = {m.match_id for m in fresh}
-            if all(m.match_id in fresh_ids for m in previous if m.is_live):
-                _LOGGER.debug("Snabbpolling: %d tävling(ar)", len(active_ids))
-                return merge_by_id(previous, fresh)
+        if (
+            self.team_id is not None
+            and active
+            and not stale
+            and all(m.competition_id for m in active)
+        ):
+            active_ids = active_competition_ids(previous, now)
+            fresh = await self.client.get_competition_matches(active_ids, self.team_id)
+            _LOGGER.debug("Snabbpolling: %d tävling(ar)", len(active_ids))
+            return merge_by_id(previous, fresh)
 
         if self.object_type is ObjectType.VENUE:
             matches = await self.client.get_venue_matches(
@@ -294,8 +302,8 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         elapsed = time.monotonic() - self._slow_fetched_at
         if elapsed > SLOW_REFRESH_INTERVAL:
             return True
-        if not self._standings and elapsed > POLL_INTERVAL_NEAR:
-            return True  # förra hämtningen gav inga tabeller: försök igen
+        if self._slow_failed and elapsed > SLOW_RETRY_INTERVAL:
+            return True  # förra hämtningen misslyckades: försök igen
         return newly_finished(previous, matches)
 
     async def _update_slow_data(self, refresh_team: bool = False) -> None:
@@ -307,7 +315,9 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
             self.client.team_info(self.season_id, team_id, refresh=refresh_team)
         )
         if info is None:
+            self._slow_failed = True
             return
+        self._slow_failed = False
         self._team_info = info
         competitions = info.competitions
         tables = await asyncio.gather(
@@ -319,14 +329,20 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         )
         for table in tables:
             if isinstance(table, BaseException):
+                self._slow_failed = True
                 _LOGGER.debug("Tabell saknas: %s", type(table).__name__)
             elif table.rows:
                 self._standings[table.competition_id] = table
+            # En tom tabell är ett giltigt svar: många ungdomsserier
+            # publicerar ingen tabell. Då görs inget nytt försök förrän
+            # efter nästa slutsignal.
         if self.player_ids:
             stats = await self._safe(
                 self.client.get_player_stats(list(competitions), set(self.player_ids))
             )
-            if stats is not None:
+            if stats is None:
+                self._slow_failed = True
+            else:
                 self._player_stats = stats
         self._slow_fetched_at = time.monotonic()
         _LOGGER.debug(
@@ -392,15 +408,30 @@ class IbisCoordinator(DataUpdateCoordinator[IbisData]):
         changes = schedule_changes(previous, matches)
         self.new_events = tuple(events)
         self.new_changes = tuple(changes)
+        # Eventbussen: samma händelse bara en gång, även om flera poster
+        # (t.ex. ett lag och hallen) bevakar matchen. Händelseentiteten per
+        # post påverkas inte.
         source = self.event_source
+        fired = 0
         for event in events:
-            self.hass.bus.async_fire(EVENT_MATCH_EVENT, event.as_event_data() | source)
+            if self._dedupe.first_time(event_key(event)):
+                self.hass.bus.async_fire(
+                    EVENT_MATCH_EVENT, event.as_event_data() | source
+                )
+                fired += 1
         for change in changes:
-            self.hass.bus.async_fire(
-                EVENT_MATCH_CHANGED, change.as_event_data() | source
-            )
+            if self._dedupe.first_time(change_key(change)):
+                self.hass.bus.async_fire(
+                    EVENT_MATCH_CHANGED, change.as_event_data() | source
+                )
+                fired += 1
         if events or changes:
-            _LOGGER.debug("%d match-event, %d ändringar", len(events), len(changes))
+            _LOGGER.debug(
+                "%d match-event, %d ändringar, %d skickade (övriga redan skickade)",
+                len(events),
+                len(changes),
+                fired,
+            )
 
     @property
     def event_source(self) -> dict[str, str | int | None]:

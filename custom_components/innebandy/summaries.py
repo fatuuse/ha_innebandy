@@ -109,13 +109,18 @@ def next_update_seconds(
     live_interval: int,
     near: int = POLL_INTERVAL_NEAR,
     far: int = POLL_INTERVAL_FAR,
+    live_polling: bool = True,
 ) -> int:
     """Sekunder till nästa uppdatering.
+
+    Utan snabbpolling (hallar): alltid far, oavsett matcher.
 
     Under aktiv match: live-intervallet. Annars vakna när förfönstret före
     nästa match börjar, men uppdatera minst var near:e sekund om matchen är
     inom ett dygn och var far:e sekund annars (för att upptäcka ändringar).
     """
+    if not live_polling:
+        return far
     matches = list(matches)
     if any(is_active(m, now) for m in matches):
         return live_interval
@@ -145,7 +150,7 @@ def detail_due(
 
 
 def active_competition_ids(matches: Iterable[Match], now: datetime) -> set[int]:
-    """Tävlingar med en aktiv match (för snabb polling via livematches)."""
+    """Tävlingar med en aktiv match (för snabb polling)."""
     return {m.competition_id for m in matches if m.competition_id and is_active(m, now)}
 
 
@@ -175,30 +180,20 @@ def matches_in_range(
 
 
 _CLASS_RE: Final = re.compile(
-    r"\b(Pojkar|Flickor|Pojk|Flick|Herrar|Damer|Mixed|Mix|P|F)\s*(\d{4}|\d{2})\b",
+    r"\b(?:Pojkar|Flickor|Pojk|Flick|Herrar|Damer|Mixed|Mix|P|F)\s*\d{2,4}",
     re.IGNORECASE,
 )
-_CLASS_PREFIX: Final = {
-    "pojkar": "P",
-    "pojk": "P",
-    "p": "P",
-    "flickor": "F",
-    "flick": "F",
-    "f": "F",
-}
 
 
 def class_label(match: Match) -> str:
-    """Kort klassbeteckning, t.ex. "P2015" ur "Pantamera Pojkar 2015 A Södra".
+    """Hela klassnamnet, t.ex. "Pantamera Flickor 2010/2011 C".
 
-    Använder åldersklassen om API:et anger den, annars tävlingsnamnet.
-    Tom sträng om ingen årskull hittas (t.ex. seniorserier).
+    Åldersklassen används om API:et anger den, annars tävlingsnamnet.
+    Tom sträng om namnet inte innehåller någon årskull (t.ex. seniorserier).
     """
     for text in (match.age_category, match.category, match.competition):
-        found = _CLASS_RE.search(text or "")
-        if found:
-            prefix = _CLASS_PREFIX.get(found.group(1).lower(), found.group(1).title())
-            return f"{prefix}{found.group(2)}"
+        if _CLASS_RE.search(text or ""):
+            return (text or "").strip()
     return ""
 
 
@@ -379,15 +374,17 @@ def match_attributes(
     if detail is not None:
         optional["shots_home"] = detail.shots_home
         optional["shots_away"] = detail.shots_away
-        optional["penalties_home"] = sum(
-            1 for p in detail.penalties if p.team_name == match.home_team
-        )
-        optional["penalties_away"] = sum(
-            1 for p in detail.penalties if p.team_name == match.away_team
-        )
+        teams = [
+            event_team(match, p.team_name, p.is_home_team) for p in detail.penalties
+        ]
+        optional["penalties_home"] = teams.count(match.home_team)
+        optional["penalties_away"] = teams.count(match.away_team)
         if detail.goals:
             last = detail.goals[-1]
-            optional["last_goal"] = f"{last.scorer_name} ({last.team_name})"
+            team = event_team(match, last.team_name, last.is_home_team)
+            optional["last_goal"] = (
+                f"{last.scorer_name} ({team})" if team else last.scorer_name
+            )
     attrs.update({k: v for k, v in optional.items() if v is not None})
     return attrs
 
@@ -573,8 +570,19 @@ def _goal_event(
         event_id=goal.event_id,
         player=player,
         player_id=player_id,
-        team=goal.team_name,
+        team=event_team(match, goal.team_name, goal.is_home_team),
     )
+
+
+def event_team(match: Match, name: str, is_home: bool | None) -> str:
+    """Lagnamn för en händelse: från händelsen, annars från hemma/borta."""
+    if name:
+        return name
+    if is_home is True:
+        return match.home_team
+    if is_home is False:
+        return match.away_team
+    return ""
 
 
 def goal_events(match: Match, goals: Iterable[GoalEvent]) -> list[IbisEvent]:
@@ -605,7 +613,7 @@ def penalty_events(match: Match, penalties: Iterable[PenaltyEvent]) -> list[Ibis
             event_id=p.event_id,
             player=p.player_name or None,
             player_id=p.player_id,
-            team=p.team_name,
+            team=event_team(match, p.team_name, p.is_home_team),
             penalty=p.penalty or None,
         )
         for p in penalties

@@ -89,14 +89,19 @@ TEAM_FIELDS: Final = (
 )
 
 
-def _log_team_fields(raw_matches: list[Any]) -> None:
+def _log_team_fields(raw_matches: list[Any], logged: set[str]) -> None:
     """Debug: visa lagfälten i första matchen (offentliga lag- och
-    tävlingsnamn), så att det syns vilket fält som bär årskull/lag."""
-    if _LOGGER.isEnabledFor(logging.DEBUG) and raw_matches:
-        first = raw_matches[0] if isinstance(raw_matches[0], dict) else {}
-        _LOGGER.debug(
-            "Lagfält i första matchen: %s", {k: first.get(k) for k in TEAM_FIELDS}
-        )
+    tävlingsnamn), en gång per tävling och körning."""
+    if not _LOGGER.isEnabledFor(logging.DEBUG) or not raw_matches:
+        return
+    first = raw_matches[0] if isinstance(raw_matches[0], dict) else {}
+    key = str(first.get("CompetitionName") or "")
+    if key in logged:
+        return
+    logged.add(key)
+    _LOGGER.debug(
+        "Lagfält i första matchen: %s", {k: first.get(k) for k in TEAM_FIELDS}
+    )
 
 
 def _require_list(data: Any, what: str) -> list[Any]:
@@ -125,6 +130,8 @@ class IbisApiClient:
         self._auth = auth
         self.stats = ApiStats()
         self._cache: dict[str, tuple[float, Any]] = {}
+        self._logged_competitions: set[str] = set()
+        self._logged_matches: set[int] = set()
         self._inflight: dict[str, asyncio.Future[Any]] = {}
         self._teams: dict[tuple[int, int], tuple[float, TeamInfo]] = {}
         self._event_type_ids: EventTypeIds | None = None
@@ -281,7 +288,31 @@ class IbisApiClient:
         except IbisApiError:
             type_ids = EventTypeIds()
         data = await self._get(f"{API_BASE}/public/matches/{match_id}")
+        self._log_event_fields(match_id, data)
         return parse_match_detail(data, type_ids)
+
+    def _log_event_fields(self, match_id: int, data: Any) -> None:
+        """Debug: fälten i matchens första händelse, en gång per match
+        (visar vilket fält som anger laget)."""
+        if not _LOGGER.isEnabledFor(logging.DEBUG) or match_id in self._logged_matches:
+            return
+        events = data.get("Events") if isinstance(data, dict) else None
+        if (
+            not isinstance(events, list)
+            or not events
+            or not isinstance(events[0], dict)
+        ):
+            return
+        self._logged_matches.add(match_id)
+        first = events[0]
+        _LOGGER.debug(
+            "Händelsefält i match: %s; lag: %s",
+            sorted(first)[:40],
+            {
+                k: first.get(k)
+                for k in ("MatchTeamName", "IsHomeTeam", "MatchTeamID", "TeamID")
+            },
+        )
 
     async def get_standings(self, competition_id: int, name: str) -> Standings:
         data = await self._get(
@@ -315,28 +346,25 @@ class IbisApiClient:
             _LOGGER.debug("competition %s playerstatistics: %s", cid, _describe(raw))
         return parse_player_stats(list(raws), player_ids)
 
-    async def get_live_matches(
-        self,
-        competition_ids: set[int],
-        team_id: int | None = None,
-        venue_id: int | None = None,
+    async def get_competition_matches(
+        self, competition_ids: set[int], team_id: int
     ) -> list[Match]:
-        """competitions/{id}/livematches – listar en match från 30 min före
-        start till 40 min efter slut. Filtreras på lag eller hall."""
+        """Lagets matcher i utvalda tävlingar (competitions/{id}/matches).
+
+        Används kring och under match i stället för livematches, som inte
+        finns i det publika API:et (svarar 404).
+        """
         results = await asyncio.gather(
             *(
-                self._get(f"{API_BASE}/public/competitions/{cid}/livematches")
-                for cid in competition_ids
+                self._get(f"{API_BASE}/public/competitions/{cid}/matches")
+                for cid in sorted(competition_ids)
             )
         )
         raw = [
             m
             for data in results
             for m in data or []
-            if (
-                team_id is None or team_id in (m.get("HomeTeamID"), m.get("AwayTeamID"))
-            )
-            and (venue_id is None or m.get("VenueID") == venue_id)
+            if team_id in (m.get("HomeTeamID"), m.get("AwayTeamID"))
         ]
         return parse_matches(raw)
 
@@ -383,7 +411,7 @@ class IbisApiClient:
         if data is None:
             raise IbisApiError(404, "venue not found")
         raw = _require_list(data, "venue matches")
-        _log_team_fields(raw)
+        _log_team_fields(raw, self._logged_competitions)
         return parse_matches(raw)
 
     async def team_info(
@@ -439,5 +467,5 @@ class IbisApiClient:
                 if team_id in (raw.get("HomeTeamID"), raw.get("AwayTeamID")):
                     seen.add(mid)
                     unique.append(raw)
-        _log_team_fields(unique)
+        _log_team_fields(unique, self._logged_competitions)
         return parse_matches(unique)
