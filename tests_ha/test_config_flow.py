@@ -139,14 +139,12 @@ async def test_options_sasong(
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {CONF_SEASON_ID: 45, CONF_LIVE_INTERVAL: "120", CONF_EVENTS: False},
+        result["flow_id"], {CONF_SEASON_ID: 45}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options[CONF_SEASON_ID] == 45
-    assert entry.options[CONF_LIVE_INTERVAL] == 120
-    assert entry.options[CONF_EVENTS] is False
+    # Hallar har bara säsong i alternativen (hämtas en gång per dygn).
+    assert entry.options == {CONF_SEASON_ID: 45}
 
 
 async def test_options_spelare_for_lag(
@@ -182,3 +180,5 @@ async def test_options_spelare_for_lag(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_PLAYERS] == [333333, 444444]
+    assert entry.options[CONF_LIVE_INTERVAL] == 60
+    assert entry.options[CONF_EVENTS] is True
