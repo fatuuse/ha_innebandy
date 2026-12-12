@@ -453,19 +453,6 @@ def test_get_match_detail_parsar_events_med_typer():
     assert len(types_calls) == 1  # cachad
 
 
-def test_get_live_matches_filtrerar_lag():
-    live = [
-        {"MatchID": 1, "HomeTeamID": 111111, "AwayTeamID": 5, "MatchStatus": 2},
-        {"MatchID": 2, "HomeTeamID": 7, "AwayTeamID": 8, "MatchStatus": 2},
-    ]
-    session = FakeSession(route("/public/competitions/900001/livematches", (200, live)))
-    client = make_client(session)
-
-    result = asyncio.run(client.get_live_matches({900001}, 111111))
-
-    assert [m.match_id for m in result] == [1]
-
-
 def test_team_competitions_namn():
     session = FakeSession(
         route(
@@ -518,22 +505,6 @@ def test_venue_matches_tom_lista_ar_ok():
     client = make_client(session)
 
     assert asyncio.run(client.get_venue_matches(44, 222222)) == []
-
-
-def test_get_live_matches_filtrerar_hall():
-    live = [
-        {"MatchID": 1, "VenueID": 222222, "MatchStatus": 2},
-        {"MatchID": 2, "VenueID": 333333, "MatchStatus": 2},
-    ]
-    session = FakeSession(route("/public/competitions/900001/livematches", (200, live)))
-    client = make_client(session)
-
-    result = asyncio.run(client.get_live_matches({900001}, venue_id=222222))
-
-    assert [m.match_id for m in result] == [1]
-
-
-# ------------------------------------------------------------- GET-cache
 
 
 def test_samtidiga_get_delar_anrop():
@@ -595,3 +566,17 @@ def test_samtidiga_anrop_hamtar_ett_token():
     assert asyncio.run(both()) == ["A", "B"]
     startkit = [c for c in session.calls if "startkit" in c["url"]]
     assert len(startkit) == 1
+
+
+def test_get_competition_matches_filtrerar_lag():
+    data = [
+        {"MatchID": 1, "HomeTeamID": 111111, "AwayTeamID": 5, "MatchStatus": 2},
+        {"MatchID": 2, "HomeTeamID": 7, "AwayTeamID": 8, "MatchStatus": 2},
+    ]
+    session = FakeSession(route("/public/competitions/900001/matches", (200, data)))
+    client = make_client(session)
+
+    result = asyncio.run(client.get_competition_matches({900001}, 111111))
+
+    assert [m.match_id for m in result] == [1]
+    assert not [c for c in session.calls if "livematches" in c["url"]]

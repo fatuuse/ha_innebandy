@@ -273,7 +273,7 @@ def test_parse_match_tar_bort_mellanslag_i_lagnamn():
 
 def test_parse_team_info_utan_kansliga_falt():
     raw = {
-        "Competitions": [{"CompetitionID": 900001, "Name": "Testserien"}],
+        "Competitions": [{"CompetitionID": 900001, "Name": "Testserien "}],
         "Players": [
             {
                 "Name": "Spelare Två",
@@ -313,3 +313,44 @@ def test_parse_team_info_utan_kansliga_falt():
     text = repr(info)
     for secret in ("2015", "PNR-TEST", "TEL-TEST", "example.invalid", "x.png"):
         assert secret not in text
+
+
+def test_mal_utan_lagnamn_far_lag_fran_stallningen():
+    raw = {
+        "HomeTeamID": 1,
+        "AwayTeamID": 2,
+        "Events": [
+            {
+                "MatchEventID": 1,
+                "Period": 1,
+                "Minute": 2,
+                "GoalsHomeTeam": 0,
+                "GoalsAwayTeam": 1,
+                "PlayerName": "Spelare B",
+            },
+            {
+                "MatchEventID": 2,
+                "Period": 1,
+                "Minute": 5,
+                "GoalsHomeTeam": 1,
+                "GoalsAwayTeam": 1,
+                "PlayerName": "Spelare A",
+            },
+            {
+                "MatchEventID": 3,
+                "Period": 1,
+                "Minute": 7,
+                "PenaltyCode": "201",
+                "PlayerName": "Spelare C",
+                "MatchTeamID": 1,
+            },
+        ],
+    }
+
+    detail = parse_match_detail(raw)
+
+    assert [(g.scorer_name, g.team_name, g.is_home_team) for g in detail.goals] == [
+        ("Spelare B", "", False),
+        ("Spelare A", "", True),
+    ]
+    assert detail.penalties[0].is_home_team is True
